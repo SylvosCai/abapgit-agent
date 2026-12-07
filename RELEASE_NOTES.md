@@ -2,6 +2,27 @@
 title: Release Notes
 ---
 
+## v1.24.1
+
+### New Features
+
+- Serialize repository writes system-wide with bounded waiting.
+
+### Improvements
+
+- Preserve compatibility with older clients and backends.
+
+### Documentation
+
+- Separate one-time installation from per-repository setup.
+- Correct SICF service casing and setup order.
+- Document command locking behavior and compatibility.
+
+---
+
+---
+
+
 ## v1.24.0
 
 ### New Features
