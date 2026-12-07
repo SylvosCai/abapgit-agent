@@ -259,7 +259,7 @@ export GIT_PASSWORD="ghp_your_token_here"
 
 1. Choose one connection format; never mix a central `system` reference with flat SAP endpoint/account fields or a `gitProfile` reference with flat Git account fields:
    - **Legacy flat (created by `init`):** edit `host`, `user`, `password`, and optional `gitUsername`/`gitPassword` directly in the ignored `.abapGitAgent`.
-   - **Central references:** create the private catalog metadata with `system create`, `logon create`, and optional `credential create`; maintain provider secrets only in that private catalog; then replace the flat connection fields with `system`, `client`, and optional `gitProfile`. Compare the paired files under `examples/configuration/central/` and see [Installation & Setup](../install.md#choose-a-connection-format).
+   - **Central references:** create the private catalog metadata with `system create`, `logon create`, and optional `credential create`; maintain provider secrets only in that private catalog; then replace the flat connection fields with `system`, `client`, and optional `gitProfile`. Compare the paired files under `examples/configuration/central/` and see [Project Setup](../project-setup.md#step-2-choose-a-connection-format).
 
    Repository settings such as `package`, `folder`, `folderLogic`, `workflow`, `referenceFolder`, `testRepos`, and `clientSettings` stay in `.abapGitAgent` in both formats. `init` does not migrate formats.
 
@@ -326,4 +326,4 @@ abapgit-agent pull
 
 - [`create`](create-command.md) - Create online repository in ABAP
 - [`import`](import-command.md) - Import objects from package to git
-- [`pull`](pull-command.md) - Pull and activate objects in ABAP
+- [`pull`](../development/pull-command.md) - Pull and activate objects in ABAP

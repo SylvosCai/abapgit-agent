@@ -48,7 +48,7 @@ abapgit-agent import
 abapgit-agent pull
 ```
 
-See [Creating New ABAP Projects](docs/install.md#creating-new-abap-projects) to set up a new ABAP repository with Claude Code integration.
+See [Project Setup](docs/project-setup.md) to configure a new ABAP repository.
 
 ## CLI Commands
 
@@ -107,7 +107,7 @@ abapgit-agent logon use 200            # Save this repository's client
 abapgit-agent credential adapters      # List credential adapters
 ```
 
-Both legacy flat and central-reference `.abapGitAgent` formats are supported. See [Installation & Setup](docs/install.md#choose-a-connection-format), the [central examples](examples/configuration/central/), and the [`system`](docs/setup/system-command.md), [`logon`](docs/setup/logon-command.md), and [`credential`](docs/utility/credential-command.md) command guides.
+Both legacy flat and central-reference `.abapGitAgent` formats are supported. See [Project Setup](docs/project-setup.md#step-2-choose-a-connection-format), the [central examples](examples/configuration/central/), and the [`system`](docs/setup/system-command.md), [`logon`](docs/setup/logon-command.md), and [`credential`](docs/utility/credential-command.md) command guides.
 
 ## Local Development
 
@@ -144,7 +144,8 @@ npm run test:aunit       # ABAP unit tests
 | Topic | File |
 |-------|------|
 | Full Documentation | [https://sylvoscai.github.io/abapgit-agent/](https://sylvoscai.github.io/abapgit-agent/) |
-| Installation & Setup | [docs/install.md](docs/install.md) |
+| Installation | [docs/install.md](docs/install.md) |
+| Project Setup | [docs/project-setup.md](docs/project-setup.md) |
 | All Commands Overview | [docs/commands.md](docs/commands.md) |
 | REST API Reference | [docs/api.md](docs/api.md) |
 
