@@ -43,7 +43,13 @@ The import command runs **asynchronously** as a background job:
 |-----------|----------|---------|-------------|
 | `--branch` | No | Auto-detected from current git branch | Branch to push to |
 | `--message` | No | `feat: initial import from ABAP package <package>` | Commit message |
+| `--lock-wait-timeout` | No | Project setting or 300 | Repository admission wait in seconds (integer 1–3600) |
 | `--help` | No | - | Show help |
+
+The job waits for the system-wide repository writer gate before importing.
+The CLI displays waiting, then execution progress; it does not retry the import.
+See [Command Locking](../architecture/command-locking.md) for admission timeout
+configuration and the separate polling/HTTP limits.
 
 ## Configuration
 

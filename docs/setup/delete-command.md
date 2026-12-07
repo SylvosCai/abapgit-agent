@@ -29,7 +29,12 @@ abapgit-agent delete
 
 ## Parameters
 
-None. The command auto-detects the repository URL from git remote.
+The repository URL is auto-detected from git remote.
+
+`--lock-wait-timeout <seconds>` overrides the project admission wait (default
+300, integer 1–3600). A busy delete is scheduled once and polled by the CLI.
+See [Command Locking](../architecture/command-locking.md); this does not cancel
+or retry a partially executed operation.
 
 ## Output
 

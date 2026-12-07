@@ -8,6 +8,7 @@ CLASS ltcl_zcl_abgagt_command_create DEFINITION FOR TESTING DURATION SHORT RISK 
     METHODS test_get_name FOR TESTING.
     METHODS test_missing_url FOR TESTING RAISING zcx_abapgit_exception.
     METHODS test_missing_package FOR TESTING RAISING zcx_abapgit_exception.
+    METHODS test_json_params FOR TESTING.
     METHODS test_create_repo_success FOR TESTING RAISING zcx_abapgit_exception.
     METHODS test_create_repo_error FOR TESTING RAISING zcx_abapgit_exception.
 ENDCLASS.
@@ -50,6 +51,13 @@ CLASS ltcl_zcl_abgagt_command_create IMPLEMENTATION.
     cl_abap_unit_assert=>assert_char_cp(
       act = lv_result
       exp = '*"error":"Package is required"*' ).
+  ENDMETHOD.
+
+  METHOD test_json_params.
+    DATA(lv_result) = mo_cut->zif_abgagt_command~execute(
+      is_param = `{"url":"https://github.com/test/repo.git"}` ).
+    cl_abap_unit_assert=>assert_char_cp(
+      act = lv_result exp = '*"error":"Package is required"*' ).
   ENDMETHOD.
 
   METHOD test_create_repo_success.

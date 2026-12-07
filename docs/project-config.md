@@ -186,6 +186,29 @@ want every warning to fail the gate.
 
 ---
 
+## `locking`
+
+Protected repository writers (`pull`, `import`, `create`, `delete`, `drop`) share
+one system-wide admission gate. A busy request may run as a background job;
+the CLI displays waiting and polls the same job without replaying the operation.
+
+| Property | Type | Default | Description |
+|----------|------|---------|-------------|
+| `waitTimeoutSeconds` | integer | `300` | Admission wait, from 1 to 3600 seconds. |
+
+```json
+"locking": {
+  "waitTimeoutSeconds": 600
+}
+```
+
+Override for one invocation with `--lock-wait-timeout 900`. Precedence is CLI,
+project, then default. `upgrade` and `drop --pull` forward it to nested pulls.
+The polling budget includes this wait, but an HTTP/polling timeout does **not**
+cancel a SAP job. This setting is not an HTTP or execution-duration timeout.
+Matching CLI/backend support and the generated enqueue are required; see
+[Command Locking](architecture/command-locking.md) for scope and rollout checks.
+
 ## `timeouts`
 
 HTTP request timeouts (in **seconds**) for backend calls. Useful when a `pull` or `import` of many objects exceeds the default 2-minute window.

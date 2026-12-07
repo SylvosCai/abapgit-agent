@@ -9,10 +9,10 @@ CLASS ltc_bg_scheduler DEFINITION FINAL FOR TESTING
     METHODS setup.
 
     " Test successful job scheduling
-    METHODS test_schedule_command FOR TESTING.
+    METHODS test_schedule_command FOR TESTING RAISING cx_root.
 
     " Test job scheduling with serialized data
-    METHODS test_schedule_with_data FOR TESTING.
+    METHODS test_schedule_with_data FOR TESTING RAISING cx_root.
 ENDCLASS.
 
 CLASS ltc_bg_scheduler IMPLEMENTATION.

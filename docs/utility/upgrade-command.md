@@ -59,6 +59,11 @@ abapgit-agent upgrade --abap-only --version 1.8.0
 - ✅ No ABAP configuration needed
 - ✅ Works from any directory
 
+For backend pulls, `--lock-wait-timeout <seconds>` overrides the project
+admission wait (default 300, integer 1–3600). It does not affect npm installation
+or cancel an already-running SAP job. See
+[Command Locking](../architecture/command-locking.md).
+
 ## Parameters
 
 | Flag | Description |

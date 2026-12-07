@@ -4,6 +4,7 @@
 CLASS zcl_abgagt_command_pull DEFINITION PUBLIC FINAL CREATE PUBLIC.
   PUBLIC SECTION.
     INTERFACES zif_abgagt_command.
+    INTERFACES zif_abgagt_lockable.
     INTERFACES zif_abgagt_progressable.
 
     TYPES: BEGIN OF ty_pull_params,

@@ -22,6 +22,9 @@ Description:
   Delete abapGit online repository from ABAP system.
   Auto-detects URL from git remote of current directory.
 
+Options:
+  --lock-wait-timeout <seconds>  Admission wait (1–3600; project setting or 300).
+
 Prerequisites:
   - Run "abapgit-agent create" first
 
@@ -50,7 +53,9 @@ Examples:
       url: repoUrl
     };
 
-    const result = await http.post('/sap/bc/z_abapgit_agent/delete', data, { csrfToken });
+    const endpoint = '/sap/bc/z_abapgit_agent/delete';
+    const { completeCommand } = require('../utils/backgroundJobPoller');
+    const result = await completeCommand(http, endpoint, await http.post(endpoint, data, { csrfToken }));
 
     console.log('\n');
 

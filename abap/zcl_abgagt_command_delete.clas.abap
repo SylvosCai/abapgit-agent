@@ -5,6 +5,7 @@ CLASS zcl_abgagt_command_delete DEFINITION PUBLIC FINAL CREATE PUBLIC.
 
   PUBLIC SECTION.
     INTERFACES zif_abgagt_command.
+    INTERFACES zif_abgagt_lockable.
 
     METHODS constructor
       IMPORTING
@@ -62,7 +63,15 @@ CLASS zcl_abgagt_command_delete IMPLEMENTATION.
           li_repo TYPE REF TO zif_abapgit_repo.
 
     IF is_param IS SUPPLIED.
-      ls_params = CORRESPONDING #( is_param ).
+      DATA lv_param_type TYPE c LENGTH 1.
+      DESCRIBE FIELD is_param TYPE lv_param_type.
+      IF lv_param_type = 'g' OR lv_param_type = 'C'.
+        /ui2/cl_json=>deserialize(
+          EXPORTING json = CONV string( is_param )
+          CHANGING data = ls_params ).
+      ELSE.
+        ls_params = CORRESPONDING #( is_param ).
+      ENDIF.
     ENDIF.
 
     " Validate that URL is provided

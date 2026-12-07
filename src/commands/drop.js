@@ -60,6 +60,7 @@ Parameters:
   --pull                  Re-activate the object via pull after deletion.
                           For RAP, select the native source, not XML.
   --conflict-mode <mode>  Conflict mode for --pull: abort (default) or ignore.
+  --lock-wait-timeout <seconds>  Admission wait (1–3600; project setting or 300).
 
 Examples:
   abapgit-agent drop --files abap/zcl_foo.clas.abap
@@ -145,7 +146,9 @@ Examples:
         data.transport_request = transportRequest;
       }
 
-      const result = await http.post('/sap/bc/z_abapgit_agent/drop', data, { csrfToken });
+      const endpoint = '/sap/bc/z_abapgit_agent/drop';
+      const { completeCommand } = require('../utils/backgroundJobPoller');
+      const result = await completeCommand(http, endpoint, await http.post(endpoint, data, { csrfToken }));
 
       const success = result.SUCCESS || result.success;
       const objectName = result.OBJECT || result.object;

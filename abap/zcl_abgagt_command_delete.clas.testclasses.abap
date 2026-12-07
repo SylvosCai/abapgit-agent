@@ -80,6 +80,12 @@ CLASS ltcl_zcl_abgagt_command_delete IMPLEMENTATION.
     cl_abap_unit_assert=>assert_char_cp(
       act = lv_result
       exp = '*"repo_key":"TEST_KEY"*' ).
+
+    DATA(lv_json) = /ui2/cl_json=>serialize(
+      data = ls_param pretty_name = /ui2/cl_json=>pretty_mode-low_case ).
+    DATA(lv_json_result) = mo_cut->zif_abgagt_command~execute( is_param = lv_json ).
+    cl_abap_unit_assert=>assert_char_cp(
+      act = lv_json_result exp = '*"repo_key":"TEST_KEY"*' ).
   ENDMETHOD.
 
   METHOD test_delete_repo_error.

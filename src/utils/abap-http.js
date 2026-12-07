@@ -29,6 +29,7 @@ class AbapHttp {
    */
   constructor(config, options = {}) {
     this.config = config;
+    this.lockWaitTimeoutSeconds = options.lockWaitTimeoutSeconds;
     this.csrfToken = null;
     this.cookies = null;
 
@@ -228,7 +229,9 @@ class AbapHttp {
       const message = detail
         ? `(HTTP ${statusCode}) ${detail}`
         : `(HTTP ${statusCode}) ${resp.statusText || 'Internal Server Error'}`;
-      throw { statusCode, message, body: resp.data || '' };
+      let code;
+      try { code = JSON.parse(resp.data || '{}').code; } catch (_) { /* Non-JSON error response. */ }
+      throw { statusCode, message, body: resp.data || '', ...(code ? { code } : {}) };
     }
 
     // Parse JSON response — handle ABAP unescaped newlines
@@ -264,6 +267,11 @@ class AbapHttp {
   }
 
   async post(urlPath, data, options = {}) {
+    if (/^\/sap\/bc\/z_abapgit_agent\/(pull|import|create|delete|drop)$/.test(urlPath)) {
+      this.lockWaitTimeoutSeconds = require('../config').getLockWaitTimeout(this.lockWaitTimeoutSeconds);
+      options = { ...options, headers: { ...options.headers,
+        'X-ABGAGT-Lock-Wait-Seconds': String(this.lockWaitTimeoutSeconds) } };
+    }
     return this.request('POST', urlPath, data, options);
   }
 

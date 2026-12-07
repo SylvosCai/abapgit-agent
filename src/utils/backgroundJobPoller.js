@@ -30,7 +30,8 @@ async function startBackgroundJob(http, endpoint, data, csrfToken) {
   return {
     jobNumber,
     jobName,
-    status: result.STATUS || result.status
+    status: result.STATUS || result.status,
+    lockWaitTimeoutSeconds: result.LOCK_WAIT_TIMEOUT_SECONDS || result.lockWaitTimeoutSeconds || http.lockWaitTimeoutSeconds
   };
 }
 
@@ -54,8 +55,12 @@ async function pollForCompletion(http, endpoint, jobNumber, options = {}) {
     onProgress = () => {}
   } = options;
 
+  const waitSeconds = options.lockWaitTimeoutSeconds === undefined ? 0
+    : require('../config').validateLockWaitTimeout(options.lockWaitTimeoutSeconds);
+  const attemptLimit = maxAttempts + Math.ceil(waitSeconds * 1000 / pollInterval);
   let status = 'running';
   let lastProgress = -1;
+  let lastMessage;
   let pollCount = 0;
 
   while (status === 'running' || status === 'scheduled' || status === 'STARTING') {
@@ -66,8 +71,10 @@ async function pollForCompletion(http, endpoint, jobNumber, options = {}) {
     pollCount++;
 
     // Check timeout
-    if (pollCount > maxAttempts) {
-      throw new Error(`Job polling timeout after ${maxAttempts * pollInterval / 1000} seconds`);
+    if (pollCount > attemptLimit) {
+      const error = new Error(`Job polling timeout after ${attemptLimit * pollInterval / 1000} seconds; job ${jobNumber} may still be running. Check its status before retrying.`);
+      error.jobNumber = jobNumber;
+      throw error;
     }
 
     // Get status
@@ -76,7 +83,7 @@ async function pollForCompletion(http, endpoint, jobNumber, options = {}) {
     status = statusResult.STATUS || statusResult.status;
     const progress = statusResult.PROGRESS || statusResult.progress || 0;
     const message = statusResult.MESSAGE || statusResult.message || '';
-    const errorMessage = statusResult.ERROR_MESSAGE || statusResult.errorMessage;
+    const errorMessage = statusResult.ERROR_MESSAGE || statusResult.errorMessage || statusResult.error_message;
 
     // Handle job not found
     if (statusResult.ERROR || statusResult.error) {
@@ -84,14 +91,22 @@ async function pollForCompletion(http, endpoint, jobNumber, options = {}) {
     }
 
     // Show progress if changed
-    if (progress !== lastProgress) {
+    if (progress !== lastProgress || message !== lastMessage) {
       onProgress(progress, message);
       lastProgress = progress;
+      lastMessage = message;
     }
 
     // Handle error status
     if (status === 'error') {
-      throw new Error(errorMessage || 'Job failed with unknown error');
+      const error = new Error(errorMessage || 'Job failed with unknown error');
+      error.jobNumber = jobNumber;
+      try {
+        const result = statusResult.RESULT || statusResult.result;
+        const detail = typeof result === 'string' ? JSON.parse(result) : result;
+        if (detail?.code) error.code = detail.code;
+      } catch (_) { /* Keep the original job error if its result is not JSON. */ }
+      throw error;
     }
   }
 
@@ -101,10 +116,10 @@ async function pollForCompletion(http, endpoint, jobNumber, options = {}) {
   return {
     status: finalResult.STATUS || finalResult.status,
     result: finalResult.RESULT || finalResult.result,
-    startedAt: finalResult.STARTED_AT || finalResult.startedAt,
-    completedAt: finalResult.COMPLETED_AT || finalResult.completedAt,
-    jobNumber: finalResult.JOB_NUMBER || finalResult.jobNumber,
-    jobName: finalResult.JOB_NAME || finalResult.jobName
+    startedAt: finalResult.STARTED_AT || finalResult.startedAt || finalResult.started_at,
+    completedAt: finalResult.COMPLETED_AT || finalResult.completedAt || finalResult.completed_at,
+    jobNumber: finalResult.JOB_NUMBER || finalResult.jobNumber || finalResult.job_number,
+    jobName: finalResult.JOB_NAME || finalResult.jobName || finalResult.job_name
   };
 }
 
@@ -240,7 +255,28 @@ function sleep(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
 
+// Synchronous commands can now be admitted as jobs when the writer gate is busy.
+async function completeCommand(http, endpoint, result) {
+  const status = result.STATUS || result.status;
+  if (status !== 'accepted' && status !== 'scheduled') return result;
+  const jobNumber = result.JOB_NUMBER || result.jobNumber;
+  if (!jobNumber) throw new Error('Scheduled command response is missing its job number');
+  console.log(`Command scheduled: ${jobNumber}`);
+  let final;
+  try {
+    final = await pollForCompletion(http, endpoint, jobNumber, {
+      lockWaitTimeoutSeconds: result.LOCK_WAIT_TIMEOUT_SECONDS || result.lockWaitTimeoutSeconds || http.lockWaitTimeoutSeconds,
+      onProgress: displayProgress
+    });
+  } finally {
+    process.stdout.write('\n');
+  }
+  if (final.status !== 'completed' || !final.result) throw new Error(`Job ${jobNumber} returned no command result`);
+  return typeof final.result === 'string' ? JSON.parse(final.result) : final.result;
+}
+
 module.exports = {
+  completeCommand,
   startBackgroundJob,
   pollForCompletion,
   displayProgress,

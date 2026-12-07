@@ -251,6 +251,19 @@ function getCoverageConfig() {
   };
 }
 
+function validateLockWaitTimeout(value) {
+  if (!Number.isInteger(value) || value < 1 || value > 3600) {
+    throw new Error('Lock wait timeout must be an integer from 1 to 3600 seconds');
+  }
+  return value;
+}
+
+function getLockWaitTimeout(override) {
+  if (override !== undefined) return validateLockWaitTimeout(override);
+  const configured = loadProjectConfig()?.locking?.waitTimeoutSeconds;
+  return validateLockWaitTimeout(configured === undefined ? 300 : configured);
+}
+
 /**
  * Get HTTP timeout (in milliseconds) for a given command from project config.
  *
@@ -397,6 +410,8 @@ module.exports = {
   getScratchWorkspace,
   getCoverageConfig,
   getTimeoutMs,
+  getLockWaitTimeout,
+  validateLockWaitTimeout,
   getInspectConfig,
   getExcludePatterns,
   isExcluded,

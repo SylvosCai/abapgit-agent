@@ -18,6 +18,7 @@ ENDCLASS.
 
 CLASS zcl_abgagt_bg_scheduler IMPLEMENTATION.
   METHOD zif_abgagt_bg_scheduler~schedule_command.
+    DATA(lv_wait_seconds) = zcl_abgagt_command_executor=>validate_wait( |{ iv_wait_seconds }| ).
     DATA lv_jobname TYPE btcjob.
     DATA lv_jobcount TYPE btcjobcnt.
 
@@ -48,9 +49,18 @@ CLASS zcl_abgagt_bg_scheduler IMPLEMENTATION.
     SUBMIT (c_program_name)
       WITH p_cmd = iv_command_type
       WITH p_data = lv_command_json
+      WITH p_wait = lv_wait_seconds
       USER sy-uname
       VIA JOB lv_jobname NUMBER lv_jobcount
       AND RETURN.
+
+    " Publish initial status before JOB_CLOSE can start a fast command.
+    DATA lv_timestamp TYPE timestamp.
+    GET TIME STAMP FIELD lv_timestamp.
+    NEW zcl_abgagt_bg_status_mgr( )->zif_abgagt_job_status_mgr~update_status( VALUE #(
+      job_name = lv_jobname job_number = lv_jobcount status = 'scheduled'
+      stage = 'INITIALIZATION' message = 'Job scheduled, waiting to start'
+      progress = 0 started_at = lv_timestamp updated_at = lv_timestamp ) ).
 
     " Close and schedule job immediately
     CALL FUNCTION 'JOB_CLOSE'

@@ -31,6 +31,7 @@ Parameters:
   --transport <T>    Transport request for ABAP backend upgrade.
   --yes, -y          Skip confirmation prompt.
   --dry-run          Show what would be done without making changes.
+  --lock-wait-timeout <seconds>  Backend pull admission wait (1–3600; project setting or 300).
 
 Examples:
   abapgit-agent upgrade

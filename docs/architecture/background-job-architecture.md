@@ -10,6 +10,15 @@ nav_order: 1
 
 Complete guide to the background job infrastructure enabling asynchronous command execution with real-time progress reporting.
 
+## Repository command admission
+
+Repository writers also use the common execution gate. A normally synchronous
+`pull`, `create`, `delete` or `drop` can return HTTP 202 when another writer is
+running; `import` waits inside its existing job. The scheduler publishes initial
+status before releasing the job, and both execution paths use the same service.
+See [Command Locking](command-locking.md) for timeout metadata, waiting messages,
+lock lifetime and verification requirements. HTTP timeout does not cancel a job.
+
 ## Overview
 
 Long-running ABAP operations (e.g., import command processing 3,700+ files) are executed asynchronously as background jobs with real-time progress updates via polling, preventing HTTP timeouts and providing better user experience.

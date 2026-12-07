@@ -41,6 +41,7 @@ Prerequisites:
 Options:
   --branch     Branch to push to. Auto-detected from current git branch if omitted.
   --message    Commit message (default: "feat: initial import from ABAP package <package>")
+  --lock-wait-timeout <seconds>  Admission wait (1–3600; project setting or 300).
 
 Examples:
   abapgit-agent import
@@ -153,13 +154,14 @@ Examples:
     const endpoint = '/sap/bc/z_abapgit_agent/import';
     const jobInfo = await startBackgroundJob(http, endpoint, data, csrfToken);
 
-    console.log(`✅ Job started: ${jobInfo.jobNumber}`);
+    console.log(`Import scheduled as background job: ${jobInfo.jobNumber}`);
     console.log('');
 
     // Step 2: Poll for completion with progress updates
     const finalResult = await pollForCompletion(http, endpoint, jobInfo.jobNumber, {
       pollInterval: 2000,
       maxAttempts: 300,
+      lockWaitTimeoutSeconds: jobInfo.lockWaitTimeoutSeconds,
       onProgress: (progress, message) => {
         displayProgress(progress, message);
       }

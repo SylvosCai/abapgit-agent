@@ -159,6 +159,10 @@ Commands:
     Override one invocation's central SAP client; ABAP_LOGON_CLIENT is the environment equivalent.
     Precedence: CLI override, environment, saved repository client. No system switching.
 
+  --lock-wait-timeout <seconds>
+    Repository admission wait for pull/import/create/delete/drop and upgrade's pull.
+    Integer 1–3600; overrides locking.waitTimeoutSeconds (default 300). Not a job cancellation timeout.
+
   health
     Check if ABAP REST API is healthy
 

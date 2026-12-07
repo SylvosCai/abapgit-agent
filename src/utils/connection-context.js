@@ -28,13 +28,19 @@ function selection(raw, override) {
 function parseGlobal(args) {
   const remaining = [];
   let override;
+  let lockWaitTimeoutSeconds;
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--logon-client' || args[i].startsWith('--logon-client=')) {
       if (override !== undefined) throw new Error('Repeated --logon-client override');
       override = schema.client(args[i] === '--logon-client' ? args[++i] : args[i].slice('--logon-client='.length));
+    } else if (args[i] === '--lock-wait-timeout' || args[i].startsWith('--lock-wait-timeout=')) {
+      if (lockWaitTimeoutSeconds !== undefined) throw new Error('Repeated --lock-wait-timeout override');
+      const value = args[i] === '--lock-wait-timeout' ? args[++i] : args[i].slice('--lock-wait-timeout='.length);
+      if (!/^\d+$/.test(value || '')) throw new Error('--lock-wait-timeout requires an integer from 1 to 3600 seconds');
+      lockWaitTimeoutSeconds = require('../config').validateLockWaitTimeout(Number(value));
     } else remaining.push(args[i]);
   }
-  return { args: remaining, override };
+  return { args: remaining, override, ...(lockWaitTimeoutSeconds !== undefined ? { lockWaitTimeoutSeconds } : {}) };
 }
 async function createConnectionContext(raw, override) {
   raw = freeze(JSON.parse(JSON.stringify(raw)));

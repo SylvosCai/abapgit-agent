@@ -23,6 +23,9 @@ Description:
   Auto-detects URL from git remote and package from .abapGitAgent.
   Uses folder and folderLogic settings from .abapGitAgent.
 
+Options:
+  --lock-wait-timeout <seconds>  Admission wait (1–3600; project setting or 300).
+
 Prerequisites:
   - Run "abapgit-agent init" first
   - Configure .abapGitAgent using either legacy flat fields or central
@@ -84,7 +87,9 @@ Examples:
     if (credentials?.username) data.username = credentials.username;
     if (credentials?.password) data.password = credentials.password;
 
-    const result = await http.post('/sap/bc/z_abapgit_agent/create', data, { csrfToken });
+    const endpoint = '/sap/bc/z_abapgit_agent/create';
+    const { completeCommand } = require('../utils/backgroundJobPoller');
+    const result = await completeCommand(http, endpoint, await http.post(endpoint, data, { csrfToken }));
 
     console.log('\n');
 

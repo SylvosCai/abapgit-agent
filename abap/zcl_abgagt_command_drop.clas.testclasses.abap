@@ -8,10 +8,14 @@ CLASS ltcl_agent_double DEFINITION FOR TESTING.
   PUBLIC SECTION.
     INTERFACES zif_abgagt_agent.
     DATA ms_drop_result TYPE zif_abgagt_agent=>ty_drop_result.
+    DATA mv_file TYPE string.
+    DATA mv_transport TYPE string.
 ENDCLASS.
 
 CLASS ltcl_agent_double IMPLEMENTATION.
   METHOD zif_abgagt_agent~drop.
+    mv_file = iv_file.
+    mv_transport = iv_transport_request.
     rs_result = ms_drop_result.
   ENDMETHOD.
   METHOD zif_abgagt_agent~pull.            " not used
@@ -56,6 +60,7 @@ CLASS ltcl_command_drop DEFINITION FOR TESTING DURATION SHORT RISK LEVEL HARMLES
 
     METHODS setup.
     METHODS test_get_name             FOR TESTING.
+    METHODS test_json_params          FOR TESTING.
     METHODS test_missing_file         FOR TESTING.
     METHODS test_drop_success         FOR TESTING.
     METHODS test_drop_error           FOR TESTING.
@@ -76,6 +81,15 @@ CLASS ltcl_command_drop IMPLEMENTATION.
       act = mo_cut->zif_abgagt_command~get_name( )
       exp = 'DROP'
       msg = 'Command name should be DROP' ).
+  ENDMETHOD.
+
+  METHOD test_json_params.
+    DATA(lv_result) = mo_cut->zif_abgagt_command~execute(
+      is_param = `{"file":"abap/zcl_foo.clas.abap","transport_request":"DEVK900001"}` ).
+    cl_abap_unit_assert=>assert_equals( act = mo_agent_dbl->mv_file
+      exp = 'abap/zcl_foo.clas.abap' ).
+    cl_abap_unit_assert=>assert_equals( act = mo_agent_dbl->mv_transport exp = 'DEVK900001' ).
+    cl_abap_unit_assert=>assert_not_initial( lv_result ).
   ENDMETHOD.
 
   METHOD test_missing_file.

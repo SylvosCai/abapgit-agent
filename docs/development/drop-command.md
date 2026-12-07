@@ -35,6 +35,12 @@ Use `drop` when an ABAP object is in a broken or inconsistent state that prevent
 | `--pull` | No | Re-activate the object via `pull` immediately after deletion. |
 | `--conflict-mode <mode>` | No | Conflict mode for the re-pull: `abort` (default) or `ignore`. Only applies when `--pull` is used. Follows the same resolution order as the `pull` command: CLI flag → `conflictDetection.mode` in `.abapgit-agent.json` → `abort`. |
 
+`--lock-wait-timeout <seconds>` overrides the project admission wait (default
+300, integer 1–3600). A busy drop is scheduled once and polled by the CLI. With
+`--pull`, the subsequent pull uses the same timeout but acquires its own gate;
+the pair is not an atomic operation. See
+[Command Locking](../architecture/command-locking.md).
+
 ## Accepted File Formats
 
 | File | Object Type Derived | Supported |

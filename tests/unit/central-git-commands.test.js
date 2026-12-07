@@ -1,4 +1,5 @@
 jest.mock('../../src/utils/backgroundJobPoller', () => ({
+  ...jest.requireActual('../../src/utils/backgroundJobPoller'),
   startBackgroundJob: jest.fn().mockResolvedValue({ jobNumber: '1' }),
   pollForCompletion: jest.fn().mockResolvedValue({ status: 'completed', result: '{"success":true}' }),
   displayProgress: jest.fn(), formatTimestamp: jest.fn(), calculateTimeSpent: jest.fn()

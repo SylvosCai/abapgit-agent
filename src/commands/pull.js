@@ -63,6 +63,7 @@ Parameters:
   --conflict-mode <mode>  Conflict handling: abort (default) or ignore.
   --sync-xml              Rewrite XML metadata files to match ABAP serializer output.
   --verbose               Show detailed activation output.
+  --lock-wait-timeout <seconds>  Admission wait (1–3600; project setting or 300).
 
 Examples:
   abapgit-agent pull
@@ -343,15 +344,14 @@ Examples:
 
       const rawResult = await http.post('/sap/bc/z_abapgit_agent/pull', data, { csrfToken });
 
-      // --- Async pull: ABAP returned 202 (job scheduled for >10 files) ---
+      // ABAP may schedule a job for a large pull or writer-gate contention.
       const jobStatus = rawResult.STATUS || rawResult.status;
       const jobNumber = rawResult.JOB_NUMBER || rawResult.jobNumber;
       let result = rawResult;
 
       if ((jobStatus === 'scheduled' || jobStatus === 'accepted') && jobNumber) {
-        const fileCount = (data.files || []).length;
         if (!jsonOutput) {
-          console.log(`  Activating ${fileCount} file(s) as background job...`);
+          console.log(`  Pull scheduled as background job: ${jobNumber}`);
           console.log('');
         }
 
@@ -361,6 +361,7 @@ Examples:
           finalJobResult = await pollForCompletion(http, endpoint, jobNumber, {
             pollInterval: 2000,
             maxAttempts: 300,
+            lockWaitTimeoutSeconds: rawResult.LOCK_WAIT_TIMEOUT_SECONDS || rawResult.lockWaitTimeoutSeconds || http.lockWaitTimeoutSeconds,
             onProgress: jsonOutput ? () => {} : (progress, message) => {
               displayProgress(progress, message);
             }
@@ -689,7 +690,9 @@ Examples:
     } catch (error) {
       if (jsonOutput) {
         if (isRepull) throw error;
-        const result = error._pullResult || { success: false, message: error.message };
+        const result = error._pullResult || { success: false, message: error.message,
+          ...(error.code ? { code: error.code } : {}),
+          ...(error.jobNumber ? { jobNumber: error.jobNumber } : {}) };
         console.log(JSON.stringify(result, null, 2));
         process.exitCode = 1;
         return result;

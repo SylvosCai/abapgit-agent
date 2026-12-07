@@ -32,8 +32,12 @@ const getTermWidth = () => process.stdout.columns || 80;
 const TERM_WIDTH = getTermWidth();
 
 async function main() {
-  const { args, override: logonClient } = parseGlobal(process.argv.slice(2));
+  const { args, override: logonClient, lockWaitTimeoutSeconds } = parseGlobal(process.argv.slice(2));
   const command = args[0];
+  const supportsLockWait = ['pull', 'import', 'create', 'delete', 'drop', 'upgrade'].includes(command);
+  if (lockWaitTimeoutSeconds !== undefined && !supportsLockWait && !args.includes('--help') && !args.includes('-h')) {
+    throw new Error('--lock-wait-timeout requires pull, import, create, delete, drop or upgrade');
+  }
 
   const commandModules = require('../src/commands/index');
 
@@ -48,6 +52,8 @@ async function main() {
     const cmd = command === '--help' || command === '-h' ? commandModules.help : commandModules[command];
 
     const offline = args.includes('--help') || args.includes('-h') || ['system', 'logon', 'credential'].includes(command);
+    const effectiveLockWait = !offline && supportsLockWait
+      ? require('../src/config').getLockWaitTimeout(lockWaitTimeoutSeconds) : undefined;
     // Help and catalog operations must not trigger connection or version probes.
     if (!offline && cmd.requiresAbapConfig && !isAbapIntegrationEnabled()) {
       console.log(`
@@ -84,6 +90,13 @@ To enable integration:
       await versionCheck.checkCompatibility(config);
     }
 
+    // Bind the override at the existing HTTP injection seam, including nested pulls.
+    const CommandHttp = effectiveLockWait === undefined ? AbapHttp : class extends AbapHttp {
+      constructor(connectionConfig, options = {}) {
+        super(connectionConfig, { ...options, lockWaitTimeoutSeconds: effectiveLockWait });
+      }
+    };
+
     // Build context for command
     const context = {
       config,
@@ -96,7 +109,7 @@ To enable integration:
       logonClient,
       resolveGitCredentials: connection?.resolveGitCredentials,
       resolveSapClient: connection?.resolveSapClient,
-      AbapHttp,
+      AbapHttp: CommandHttp,
       getTransport: connection ? () => config.transport || null : getTransport,
       getSafeguards,
       getConflictSettings,

@@ -3,6 +3,9 @@
  */
 
 const {
+  completeCommand,
+  startBackgroundJob,
+  pollForCompletion,
   formatTimestamp,
   calculateTimeSpent,
   parseAbapTimestamp,
@@ -10,6 +13,58 @@ const {
 } = require('../../src/utils/backgroundJobPoller');
 
 describe('backgroundJobPoller', () => {
+  describe('pre-locking backend compatibility', () => {
+    it('keeps old synchronous command results unchanged', async () => {
+      const result = { SUCCESS: 'X', MESSAGE: 'Completed synchronously' };
+      const http = { get: jest.fn() };
+
+      await expect(completeCommand(http, '/old', result)).resolves.toBe(result);
+      expect(http.get).not.toHaveBeenCalled();
+    });
+
+    it('accepts an old scheduled response without locking fields', async () => {
+      const http = { post: jest.fn().mockResolvedValue({
+        success: true,
+        status: 'accepted',
+        jobName: 'OLD_JOB',
+        jobNumber: '00001234',
+        message: 'Scheduled'
+      }) };
+
+      await expect(startBackgroundJob(http, '/old', {}, 'token')).resolves.toEqual({
+        jobNumber: '00001234',
+        jobName: 'OLD_JOB',
+        status: 'accepted',
+        lockWaitTimeoutSeconds: undefined
+      });
+    });
+
+    it.each([
+      ['low_case', {
+        status: 'completed', result: '{"SUCCESS":"X"}',
+        started_at: '20260305103000', completed_at: '20260305103001',
+        job_number: '00001234', job_name: 'OLD_JOB'
+      }],
+      ['camelCase', {
+        status: 'completed', result: '{"SUCCESS":"X"}',
+        startedAt: '20260305103000', completedAt: '20260305103001',
+        jobNumber: '00001234', jobName: 'OLD_JOB'
+      }]
+    ])('polls old %s job status fields', async (_format, response) => {
+      const http = { get: jest.fn().mockResolvedValue(response) };
+
+      await expect(pollForCompletion(http, '/old', '00001234')).resolves.toEqual({
+        status: 'completed',
+        result: '{"SUCCESS":"X"}',
+        startedAt: '20260305103000',
+        completedAt: '20260305103001',
+        jobNumber: '00001234',
+        jobName: 'OLD_JOB'
+      });
+      expect(http.get).toHaveBeenCalledTimes(2);
+    });
+  });
+
   describe('formatTimestamp', () => {
     it('should format ABAP timestamp to readable format', () => {
       // 2026-03-05 10:30:45 UTC

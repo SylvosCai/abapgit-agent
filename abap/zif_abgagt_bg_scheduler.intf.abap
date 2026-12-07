@@ -16,6 +16,7 @@ INTERFACE zif_abgagt_bg_scheduler PUBLIC.
     IMPORTING
       iv_command_type  TYPE string
       is_command_data  TYPE any
+      iv_wait_seconds  TYPE i DEFAULT 300
     RETURNING
       VALUE(rs_result) TYPE ty_job_info
     RAISING

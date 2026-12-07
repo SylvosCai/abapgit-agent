@@ -62,10 +62,7 @@ CLASS zcl_abgagt_resource_import IMPLEMENTATION.
 
   METHOD return_success.
     " Override to return HTTP 202 Accepted (async job started)
-    DATA(lo_entity) = mo_response->create_entity( ).
-    lo_entity->set_content_type( iv_media_type = if_rest_media_type=>gc_appl_json ).
-    lo_entity->set_string_data( iv_result ).
-    mo_response->set_status( cl_rest_status_code=>gc_success_accepted ).
+    super->return_success( iv_result = iv_result iv_http_status = cl_rest_status_code=>gc_success_accepted ).
   ENDMETHOD.
 
   METHOD if_rest_resource~get.
@@ -73,6 +70,10 @@ CLASS zcl_abgagt_resource_import IMPLEMENTATION.
           lv_job_number  TYPE btcjobcnt,
           ls_status      TYPE zif_abgagt_job_status_mgr=>ty_job_status,
           lo_mgr         TYPE REF TO zif_abgagt_job_status_mgr.
+
+    DATA(lo_entity) = mo_response->create_entity( ).
+    lo_entity->set_content_type( iv_media_type = if_rest_media_type=>gc_appl_json ).
+    mo_response->set_header_field( iv_name = 'X-Content-Type-Options' iv_value = 'nosniff' ).
 
     TRY.
         lv_job_num_str = mo_request->get_uri_query_parameter( 'jobNumber' ).
@@ -84,7 +85,7 @@ CLASS zcl_abgagt_resource_import IMPLEMENTATION.
                   error   TYPE string,
                 END OF ls_err1.
           ls_err1-error = 'jobNumber parameter required'.
-          mo_response->create_entity( )->set_string_data(
+          lo_entity->set_string_data(
             /ui2/cl_json=>serialize( data = ls_err1 pretty_name = /ui2/cl_json=>pretty_mode-low_case ) ).
           mo_response->set_status( cl_rest_status_code=>gc_client_error_bad_request ).
           RETURN.
@@ -99,13 +100,13 @@ CLASS zcl_abgagt_resource_import IMPLEMENTATION.
                   error   TYPE string,
                 END OF ls_not_found.
           ls_not_found-error = 'Job not found'.
-          mo_response->create_entity( )->set_string_data(
+          lo_entity->set_string_data(
             /ui2/cl_json=>serialize( data = ls_not_found pretty_name = /ui2/cl_json=>pretty_mode-low_case ) ).
           mo_response->set_status( cl_rest_status_code=>gc_success_ok ).
           RETURN.
         ENDIF.
 
-        mo_response->create_entity( )->set_string_data(
+        lo_entity->set_string_data(
           /ui2/cl_json=>serialize(
             data        = ls_status
             compress    = abap_false
@@ -118,7 +119,7 @@ CLASS zcl_abgagt_resource_import IMPLEMENTATION.
                 error   TYPE string,
               END OF ls_err2.
         ls_err2-error = lx_error->get_text( ).
-        mo_response->create_entity( )->set_string_data(
+        lo_entity->set_string_data(
           /ui2/cl_json=>serialize( data = ls_err2 pretty_name = /ui2/cl_json=>pretty_mode-low_case ) ).
         mo_response->set_status( cl_rest_status_code=>gc_server_error_internal ).
     ENDTRY.

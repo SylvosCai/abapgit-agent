@@ -6,7 +6,8 @@
 REPORT z_abgagt_bg_executor.
 
 PARAMETERS: p_cmd   TYPE string LOWER CASE,  " Command type (e.g., 'IMPORT')
-            p_data  TYPE string LOWER CASE.  " Serialized command data (JSON)
+            p_data  TYPE string LOWER CASE,  " Serialized command data (JSON)
+            p_wait  TYPE i DEFAULT 300.
 
 DATA: lo_factory      TYPE REF TO zif_abgagt_cmd_factory,
       lo_command      TYPE REF TO zif_abgagt_command,
@@ -86,7 +87,10 @@ START-OF-SELECTION.
       lo_status_mgr->update_status( ls_status ).
 
       " Pass JSON string as parameter - command will deserialize if needed
-      lv_result = lo_command->execute( is_param = p_data ).
+      lv_result = NEW zcl_abgagt_command_executor( )->execute(
+        io_command = lo_command is_param = p_data
+        iv_wait_seconds = p_wait iv_background = abap_true
+        iv_job_number = lv_job_number io_status_mgr = lo_status_mgr ).
 
       " Update final status - success
       GET TIME STAMP FIELD lv_timestamp.
@@ -103,7 +107,21 @@ START-OF-SELECTION.
       lo_status_mgr->update_status( ls_status ).
 
     CATCH cx_root INTO DATA(lx_error).
-      " Update final status - error
+      " Preserve machine-readable admission failures in the terminal result.
+      DATA lv_error_result TYPE string.
+      TRY.
+          DATA(lo_lock_error) = CAST zcx_abgagt_lock( lx_error ).
+          DATA: BEGIN OF ls_error,
+                  success TYPE abap_bool,
+                  code TYPE string,
+                  error TYPE string,
+                END OF ls_error.
+          ls_error-code = lo_lock_error->code.
+          ls_error-error = lo_lock_error->get_text( ).
+          lv_error_result = /ui2/cl_json=>serialize(
+            data = ls_error pretty_name = /ui2/cl_json=>pretty_mode-camel_case ).
+        CATCH cx_sy_move_cast_error.
+      ENDTRY.
       GET TIME STAMP FIELD lv_timestamp.
       ls_status = VALUE #(
         job_number    = lv_job_number
@@ -111,11 +129,13 @@ START-OF-SELECTION.
         stage         = 'FAILED'
         message       = 'Command execution failed'
         error_message = lx_error->get_text( )
+        result        = lv_error_result
         updated_at    = lv_timestamp
         completed_at  = lv_timestamp
       ).
       lo_status_mgr->update_status( ls_status ).
 
-      " Re-raise exception so job shows as failed
-      RAISE EXCEPTION lx_error.
+      " Cancel the job with the original cause, without propagating a checked exception from a report.
+      RAISE EXCEPTION TYPE cx_sy_no_handler
+        EXPORTING previous = lx_error.
   ENDTRY.

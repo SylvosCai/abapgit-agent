@@ -119,6 +119,7 @@ Contact the project maintainer if you need to change this setting.
 | `--transport` | No | Transport request (config/env takes priority if not specified) |
 | `--conflict-mode` | No | `abort` (default) or `ignore` — see [Conflict Detection](pull-conflict-detection.md) |
 | `--sync-xml` | No | Accept serializer XML output and amend last commit (see [XML Sync](#xml-sync)) |
+| `--lock-wait-timeout` | No | Repository admission wait in seconds (integer 1–3600; project setting or 300) |
 
 ## Local Pre-flight Checks
 
@@ -150,12 +151,12 @@ The transport request is determined in this order:
 
 ## Async Execution (Large Pulls)
 
-When pulling **more than 10 files**, the ABAP backend automatically runs the pull as a background job to avoid HTTP timeouts. The Node.js CLI handles this transparently — the user experience is identical to a synchronous pull, but with a real-time progress bar during activation.
+When pulling **more than 10 files**, the ABAP backend runs the pull as a background job to avoid HTTP timeouts. A smaller pull can also be scheduled when the system-wide repository writer gate is busy. The CLI polls the same job, displays admission waiting separately from activation progress, then shows the normal result. See [Command Locking](../architecture/command-locking.md) for scope and configuration. A polling timeout does not cancel the SAP job.
 
 ### How it works
 
 1. Node.js POSTs the pull request as usual
-2. ABAP detects >10 files → schedules a background job (`ABGAGT_PULL_<timestamp>`) → returns **HTTP 202 Accepted** with a job number
+2. ABAP selects background execution (large pull or writer-gate contention) → schedules one job (`ABGAGT_PULL_<timestamp>`) → returns **HTTP 202 Accepted** with a job number and `lockWaitTimeoutSeconds`
 3. Node.js detects 202, switches to polling mode: `GET /pull?jobNumber=<N>` every 2 seconds
 4. Progress bar updates in real time as ABAP reports activation milestones
 5. When the job completes, Node.js reads the final result and displays the same output as a synchronous pull
@@ -164,6 +165,8 @@ When pulling **more than 10 files**, the ABAP backend automatically runs the pul
 
 | Stage | Progress | Message |
 |-------|----------|---------|
+| LOCK_WAIT | 0% | Waiting for another repository operation... |
+| EXECUTION | 0% | Repository lock acquired; starting PULL... |
 | INITIALIZATION | 10% | Initializing pull... |
 | FIND_REPO | 30% | Finding repository... |
 | ACTIVATE | 50–90% | Activating objects (N of total) |
@@ -173,7 +176,7 @@ When pulling **more than 10 files**, the ABAP backend automatically runs the pul
 
 ```
   Pulling from https://github.com/org/repo.git (branch: main)
-  Activating 47 file(s) as background job...
+  Pull scheduled as background job: 12345678
 
   [====================          ] Activating objects (23 of 47)
 
@@ -310,11 +313,11 @@ GET /health (with X-CSRF-Token: fetch)
 
 **If HTTP 200 (synchronous — ≤10 files):** parse result and display directly.
 
-**If HTTP 202 (async — >10 files):**
-1. Read `jobNumber` from response body
-2. Print `Activating N file(s) as background job...`
-3. Poll `GET /pull?jobNumber=<N>` every 2 seconds
-4. Update progress bar on each poll using `progress`, `message`, `current`, `total`
+**If HTTP 202 (large pull or admission contention):**
+1. Read `jobNumber` and the effective admission budget from response body
+2. Print a neutral scheduled-job message
+3. Poll `GET /pull?jobNumber=<N>` every 2 seconds, extending the existing budget by admission wait
+4. Update the progress bar when `progress` or `message` changes; waiting is not activation
 5. When `status = "completed"`: parse `result` (JSON string) and display as normal
 6. When `status = "error"`: print error and exit 1
 
@@ -347,7 +350,7 @@ Icon │Object                      │Message
 
 ```
   Pulling from https://github.com/org/repo.git (branch: main)
-  Activating 47 file(s) as background job...
+  Pull scheduled as background job: 12345678
 
   [====================          ] Activating objects (23 of 47)
 

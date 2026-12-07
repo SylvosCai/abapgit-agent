@@ -204,7 +204,7 @@ function runFullLifecycleTests(repoRoot, { printSubHeader, printInfo, printSucce
     output = runCli('import', ['--message', 'test: initial import']);
     // Check for async job pattern: job started, polling, completed
     const importPassed = (
-      (output.includes('Job started') || output.includes('job started')) &&
+      (output.includes('Job started') || output.includes('job started') || output.includes('scheduled as background job')) &&
       (output.includes('Import completed successfully') || output.includes('completed'))
     ) || output.includes('No objects');
     addResult('import objects (async)', importPassed, output);
@@ -213,7 +213,7 @@ function runFullLifecycleTests(repoRoot, { printSubHeader, printInfo, printSucce
     printInfo('Re-importing with explicit --branch main...');
     output = runCli('import', ['--message', 'test: re-import with branch', '--branch', 'main']);
     const importWithBranchPassed = (
-      (output.includes('Job started') || output.includes('job started')) &&
+      (output.includes('Job started') || output.includes('job started') || output.includes('scheduled as background job')) &&
       (output.includes('Import completed successfully') || output.includes('completed'))
     ) || output.includes('No objects');
     addResult('import with --branch main (async)', importWithBranchPassed, output);
