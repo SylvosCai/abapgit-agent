@@ -2,6 +2,18 @@
 title: Release Notes
 ---
 
+## v1.24.2
+
+### Bug Fixes
+
+- Fixed SO10 transport compatibility with native CTS table parameters.
+- Preserved root error diagnostics when SO10 operations fail.
+
+---
+
+---
+
+
 ## v1.24.1
 
 ### New Features
