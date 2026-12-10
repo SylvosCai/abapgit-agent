@@ -1,3 +1,35 @@
+CLASS lcl_so10_cts_binding DEFINITION FINAL.
+  PUBLIC SECTION.
+    INTERFACES if_ftd_invocation_answer.
+ENDCLASS.
+CLASS lcl_so10_cts_binding IMPLEMENTATION.
+  METHOD if_ftd_invocation_answer~answer.
+    DATA(lr_keys) = arguments->get_table_parameter( 'WT_E071K' ).
+    FIELD-SYMBOLS <lt_keys> TYPE ANY TABLE.
+    ASSIGN lr_keys->* TO <lt_keys>.
+    DATA lt_objects TYPE tredt_objects.
+    " Exercise the real CTS reference binding; only its downstream processing is doubled.
+    CALL FUNCTION 'TR_EC_CUST_ORIG_LANG'
+      EXPORTING it_objects = lt_objects iv_checkmode = ' ' iv_dialog = ' '
+      CHANGING ct_keys = <lt_keys>
+      EXCEPTIONS OTHERS = 1.
+    cl_abap_unit_assert=>assert_subrc( ).
+  ENDMETHOD.
+ENDCLASS.
+
+CLASS lcl_so10_cts_failure DEFINITION FINAL.
+  PUBLIC SECTION.
+    INTERFACES if_ftd_invocation_answer.
+ENDCLASS.
+CLASS lcl_so10_cts_failure IMPLEMENTATION.
+  METHOD if_ftd_invocation_answer~answer.
+    RAISE EXCEPTION TYPE cx_sy_no_handler
+      EXPORTING previous = NEW cx_sy_dyn_call_illegal_type(
+        textid = cx_sy_dyn_call_illegal_type=>function_conflict_type
+        function = 'TR_EC_CUST_ORIG_LANG' parameter = 'CT_KEYS' ).
+  ENDMETHOD.
+ENDCLASS.
+
 CLASS lcl_so10_drop_arguments DEFINITION FINAL.
   PUBLIC SECTION.
     INTERFACES if_ftd_invocation_answer.
@@ -152,6 +184,8 @@ CLASS ltcl_so10_native_safeguards DEFINITION FINAL FOR TESTING
     METHODS ambiguous_tasks_rejected FOR TESTING RAISING cx_static_check.
     METHODS missing_text_no_record FOR TESTING RAISING cx_static_check.
     METHODS cts_failure_unlocks FOR TESTING RAISING cx_static_check.
+    METHODS cts_type_error_preserved FOR TESTING RAISING cx_static_check.
+    METHODS cts_empty_key_rejected FOR TESTING RAISING cx_static_check.
     METHODS no_transport_policy FOR TESTING RAISING cx_static_check.
     METHODS foreign_record_lock FOR TESTING RAISING cx_static_check.
     METHODS missing_entry_detected FOR TESTING RAISING cx_static_check.
@@ -669,7 +703,8 @@ CLASS ltcl_so10_native_safeguards IMPLEMENTATION.
     mo_functions = cl_function_test_environment=>create( VALUE #(
       ( 'INIT_TEXT' ) ( 'TR_SYS_PARAMS' ) ( 'CHECK_TEXT_AUTHORITY' ) ( 'AUTHORITY_CHECK' )
       ( 'ENQUEUE_ESSSTXT' ) ( 'DEQUEUE_ESSSTXT' ) ( 'READ_TEXT' )
-      ( 'SAVE_TEXT' ) ( 'DELETE_TEXT' ) ( 'COMMIT_TEXT' ) ( 'TR_APPEND_TO_COMM_OBJS_KEYS' ) ) ).
+      ( 'SAVE_TEXT' ) ( 'DELETE_TEXT' ) ( 'COMMIT_TEXT' ) ( 'TR_APPEND_TO_COMM_OBJS_KEYS' )
+      ( 'TRINT_EC_CUST_ORIG_LANG' ) ) ).
   ENDMETHOD.
   METHOD class_teardown.
     IF mo_functions IS BOUND.
@@ -1041,14 +1076,18 @@ CLASS ltcl_so10_native_safeguards IMPLEMENTATION.
     mo_functions->get_double( 'COMMIT_TEXT' )->verify( )->is_never_called( ).
   ENDMETHOD.
   METHOD records_task_key.
+    DATA(lo_inner) = mo_functions->get_double( 'TRINT_EC_CUST_ORIG_LANG' ).
+    lo_inner->configure_call( )->ignore_all_parameters( )->then_set_output( lo_inner->create_output_configuration( ) ).
+    mo_functions->get_double( 'TR_APPEND_TO_COMM_OBJS_KEYS' )->configure_call( )->ignore_all_parameters( )->then_answer(
+      NEW lcl_so10_cts_binding( ) ).
     DATA(ls_transport) = NEW zcl_abgagt_so10_api( )->zif_abgagt_so10_api~record_transport(
       is_key = VALUE #( object = 'TEXT' name = 'ZSO10_TEST' id = 'ST' language = 'E' ) iv_request = 'DEVK900002' ).
     cl_abap_unit_assert=>assert_equals( act = ls_transport-request exp = 'DEVK900001' ).
     cl_abap_unit_assert=>assert_equals( act = ls_transport-task exp = 'DEVK900002' ).
     cl_abap_unit_assert=>assert_equals( act = ls_transport-object_key exp = 'TEXT,ZSO10_TEST,ST,E' ).
     DATA(lo_append) = mo_functions->get_double( 'TR_APPEND_TO_COMM_OBJS_KEYS' ).
-    DATA lt_objects TYPE STANDARD TABLE OF e071 WITH EMPTY KEY.
-    DATA lt_keys TYPE STANDARD TABLE OF e071k WITH EMPTY KEY.
+    DATA lt_objects TYPE STANDARD TABLE OF e071 WITH DEFAULT KEY.
+    DATA lt_keys TYPE STANDARD TABLE OF e071k WITH DEFAULT KEY.
     lt_objects = VALUE #( ( trkorr = 'DEVK900002' pgmid = 'R3TR' object = 'TEXT' obj_name = 'TEXT,ZSO10_TEST,ST,E' ) ).
     DATA(lo_input) = lo_append->create_input_configuration(
       )->set_importing_parameter( name = 'WI_TRKORR' value = CONV e070-trkorr( 'DEVK900002' )
@@ -1056,6 +1095,7 @@ CLASS ltcl_so10_native_safeguards IMPLEMENTATION.
       )->set_table_parameter( name = 'WT_E071' value = lt_objects
       )->set_table_parameter( name = 'WT_E071K' value = lt_keys ).
     lo_append->verify( lo_input )->is_called_once( ).
+    lo_inner->verify( )->is_called_once( ).
     mo_functions->get_double( 'SAVE_TEXT' )->verify( )->is_never_called( ).
     mo_functions->get_double( 'DEQUEUE_ESSSTXT' )->verify( )->is_called_once( ).
   ENDMETHOD.
@@ -1096,6 +1136,41 @@ CLASS ltcl_so10_native_safeguards IMPLEMENTATION.
       )->then_raise_classic_exception( 'NOT_FOUND' ).
     expect_record_error( 'text does not exist' ).
     mo_functions->get_double( 'DEQUEUE_ESSSTXT' )->verify( )->is_called_once( ).
+  ENDMETHOD.
+  METHOD cts_empty_key_rejected.
+    DATA(lo_inner) = mo_functions->get_double( 'TRINT_EC_CUST_ORIG_LANG' ).
+    lo_inner->configure_call( )->ignore_all_parameters( )->then_set_output( lo_inner->create_output_configuration( ) ).
+    DATA lt_keys TYPE STANDARD TABLE OF e071k WITH EMPTY KEY.
+    DATA lt_objects TYPE tredt_objects.
+    FIELD-SYMBOLS <lt_keys> TYPE ANY TABLE.
+    ASSIGN lt_keys TO <lt_keys>.
+    TRY.
+        CALL FUNCTION 'TR_EC_CUST_ORIG_LANG'
+          EXPORTING it_objects = lt_objects iv_checkmode = ' ' iv_dialog = ' '
+          CHANGING ct_keys = <lt_keys>
+          EXCEPTIONS OTHERS = 1.
+        cl_abap_unit_assert=>fail( 'Expected native CTS reference type mismatch' ).
+      CATCH cx_sy_dyn_call_illegal_type INTO DATA(lx_error).
+        cl_abap_unit_assert=>assert_char_cp( act = lx_error->get_text( ) exp = '*CT_KEYS*' ).
+    ENDTRY.
+    lo_inner->verify( )->is_never_called( ).
+  ENDMETHOD.
+  METHOD cts_type_error_preserved.
+    mo_functions->get_double( 'TR_APPEND_TO_COMM_OBJS_KEYS' )->configure_call( )->ignore_all_parameters( )->then_answer(
+      NEW lcl_so10_cts_failure( ) ).
+    TRY.
+        NEW zcl_abgagt_so10_api( )->zif_abgagt_so10_api~record_transport(
+          is_key = VALUE #( object = 'TEXT' name = 'ZSO10_TEST' id = 'ST' language = 'E' ) iv_request = 'DEVK900002' ).
+        cl_abap_unit_assert=>fail( 'Expected CTS type error' ).
+      CATCH zcx_abapgit_exception INTO DATA(lx_error).
+        cl_abap_unit_assert=>assert_char_cp( act = lx_error->get_text( ) exp = '*CT_KEYS*' ).
+        cl_abap_unit_assert=>assert_true( xsdbool( lx_error->previous IS INSTANCE OF cx_sy_no_handler ) ).
+        cl_abap_unit_assert=>assert_true(
+          xsdbool( lx_error->previous->previous IS INSTANCE OF cx_sy_dyn_call_illegal_type ) ).
+    ENDTRY.
+    mo_functions->get_double( 'DEQUEUE_ESSSTXT' )->verify( )->is_called_once( ).
+    mo_functions->get_double( 'SAVE_TEXT' )->verify( )->is_never_called( ).
+    mo_functions->get_double( 'COMMIT_TEXT' )->verify( )->is_never_called( ).
   ENDMETHOD.
   METHOD cts_failure_unlocks.
     mo_functions->get_double( 'TR_APPEND_TO_COMM_OBJS_KEYS' )->configure_call( )->ignore_all_parameters(

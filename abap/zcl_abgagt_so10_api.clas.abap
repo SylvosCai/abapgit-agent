@@ -412,8 +412,9 @@ CLASS zcl_abgagt_so10_api IMPLEMENTATION.
         IF ls_text-found = abap_false.
           zcx_abapgit_exception=>raise( 'SO10 text does not exist; no transport entry was recorded' ).
         ENDIF.
-        DATA lt_objects TYPE STANDARD TABLE OF e071 WITH EMPTY KEY.
-        DATA lt_keys TYPE STANDARD TABLE OF e071k WITH EMPTY KEY.
+        DATA lt_objects TYPE STANDARD TABLE OF e071 WITH DEFAULT KEY.
+        " CTS forwards WT_E071K by reference to CT_KEYS TYPE TREDT_KEYS (default key).
+        DATA lt_keys TYPE STANDARD TABLE OF e071k WITH DEFAULT KEY.
         lt_objects = VALUE #( ( trkorr = CONV #( rs_transport-task ) pgmid = 'R3TR'
           object = 'TEXT' obj_name = lv_native_key ) ).
         CALL FUNCTION 'TR_APPEND_TO_COMM_OBJS_KEYS'
@@ -441,7 +442,11 @@ CLASS zcl_abgagt_so10_api IMPLEMENTATION.
           ROLLBACK WORK.
         ENDIF.
         unlock( ls_header ).
-        zcx_abapgit_exception=>raise( lx_error->get_text( ) ).
+        DATA(lx_cause) = lx_error.
+        WHILE lx_cause->previous IS BOUND.
+          lx_cause = lx_cause->previous.
+        ENDWHILE.
+        zcx_abapgit_exception=>raise( iv_text = lx_cause->get_text( ) ix_previous = lx_error ).
     ENDTRY.
   ENDMETHOD.
 

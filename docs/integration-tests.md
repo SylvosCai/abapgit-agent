@@ -116,6 +116,15 @@ rejection, explicit ignore and Git-protected DROP. Fresh CLI sessions verify con
 and cleanup. The suite preserves committed fixture files, never pushes, uses no CTS
 operations and does not automate SAP GUI edits.
 
+**CTS coverage:** The SO10 API ABAP Unit tests exercise the real
+`TR_EC_CUST_ORIG_LANG` reference binding with `CT_KEYS TYPE TREDT_KEYS`, while
+mocking its downstream processing and transport writes. They reject an empty-key
+E071K table and verify the API supplies a compatible default-key table. This is
+native parameter-contract coverage, not an end-to-end transport recording test.
+A real CTS check needs separately approved text/task fixtures in the target logon
+client; verify the exact `R3TR TEXT` entry in E071, unchanged text content and lock
+release. Never retry a business task automatically after an unknown outcome.
+
 **Optional COPY:** Configure an approved, existing read-only source in ignored
 `.abapGitAgent`:
 
