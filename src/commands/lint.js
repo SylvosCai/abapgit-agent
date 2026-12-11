@@ -17,6 +17,7 @@
 const fs = require('fs');
 const path = require('path');
 const { execSync, spawnSync } = require('child_process');
+const { keywordCaseSettings, checkKeywordCase, keywordIssuesXml } = require('../utils/keyword-case');
 
 module.exports = {
   name: 'lint',
@@ -27,7 +28,7 @@ module.exports = {
     if (args.includes('--help') || args.includes('-h')) {
       console.log(`
 Usage:
-  abapgit-agent lint [--files <file1,...>] [--base <branch>] [--config <file>]
+  abapgit-agent lint [--files <file1,...> | --base <branch>] [--config <file>]
                      [--outformat <format>] [--outfile <file>]
 
 Description:
@@ -58,6 +59,10 @@ Examples:
     const outformat   = argValue(args, '--outformat');
     const outfile     = argValue(args, '--outfile');
 
+    if (args.includes('--all')) {
+      throw new Error('--all is not supported; lint checks changed files. Use --files or --base.');
+    }
+
     // ── Resolve changed files ─────────────────────────────────────────────────
     let abapFiles;
     if (filesArg) {
@@ -78,18 +83,18 @@ Examples:
     }
 
     // ── Load and scope the abaplint config ────────────────────────────────────
-    if (!fs.existsSync(configPath)) {
-      console.error(`Error: abaplint config not found: ${configPath}`);
-      console.error('Run from the project root, or pass --config <path>.');
-      process.exit(1);
+    const cfg = loadConfig(configPath);
+    const keywordSettings = keywordCaseSettings(cfg);
+    delete cfg.abapgitAgent;
+    if (keywordSettings.enabled) {
+      cfg.rules ??= {};
+      cfg.rules.keyword_case = false;
     }
-
-    const cfg = JSON.parse(fs.readFileSync(configPath, 'utf8'));
 
     // Scope to changed files + their direct dependencies (interfaces, superclasses)
     // so abaplint can resolve cross-references without including the whole repo.
-    const abapDir = cfg.global.files.replace(/\/\*\*.*$/, '').replace(/^\//, '') || 'abap';
-    const fileIndex = buildFileIndex(abapDir);
+    const roots = [...new Set([cfg.global.files].flat().map(pattern => globRoot(pattern)))];
+    const fileIndex = new Map(roots.flatMap(root => [...buildFileIndex(root)]));
     const depFiles = resolveDependencies(abapFiles, fileIndex);
     const allFiles = [...new Set([...abapFiles, ...depFiles])];
     cfg.global.files = allFiles.map(f => `/${f}`);
@@ -126,7 +131,22 @@ Examples:
           return;
         }
         const raw = fs.readFileSync(tempOut, 'utf8');
-        const filtered = filterCheckstyleToFiles(raw, abapFilesSet);
+        if (!/<checkstyle\b[^>]*(?:\/>|>[\s\S]*<\/checkstyle>)/.test(raw)) {
+          console.error('abaplint failed to produce a usable report: invalid Checkstyle document');
+          process.exitCode = 1;
+          return;
+        }
+        let filtered = filterCheckstyleToFiles(raw, abapFilesSet);
+        if (keywordSettings.enabled) {
+          try {
+            const issues = checkKeywordCase(abapFiles, cfg, keywordSettings);
+            filtered = filtered.replace('</checkstyle>', `${keywordIssuesXml(issues)}\n</checkstyle>`);
+          } catch (error) {
+            console.error(`Embedded keyword check failed: ${error.message}`);
+            process.exitCode = 1;
+            return;
+          }
+        }
         if (outformat === 'checkstyle') {
           if (outfile) {
             fs.writeFileSync(outfile, filtered);
@@ -137,8 +157,8 @@ Examples:
           // Interactive: print issues as human-readable text, scoped to changed files only.
           printCheckstyleAsText(filtered);
         }
-        const issueCount = (filtered.match(/<error /g) || []).length;
-        if (issueCount > 0) process.exitCode = 1;
+        const errors = filtered.match(/<error\b[^>]*>/g) || [];
+        if (errors.some(error => !/\bseverity="(?:warning|info)"/i.test(error))) process.exitCode = 1;
       } finally {
         if (fs.existsSync(tempOut)) fs.unlinkSync(tempOut);
       }
@@ -149,6 +169,23 @@ Examples:
 };
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
+
+function loadConfig(configPath) {
+  if (!fs.existsSync(configPath)) {
+    console.error(`Error: abaplint config not found: ${configPath}`);
+    console.error('Run from the project root, or pass --config <path>.');
+    process.exit(1);
+  }
+  const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+  keywordCaseSettings(config);
+  return config;
+}
+
+function globRoot(pattern) {
+  const relative = pattern.replace(/^\//, '');
+  const prefix = relative.split(/[*?{[(]/)[0];
+  return prefix.slice(0, prefix.lastIndexOf('/')) || '.';
+}
 
 function argValue(args, flag) {
   const idx = args.indexOf(flag);

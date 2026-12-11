@@ -12,6 +12,12 @@ const mockFsReadFileSync = jest.fn();
 const mockFsWriteFileSync = jest.fn();
 const mockFsUnlinkSync = jest.fn();
 const mockFsReaddirSync = jest.fn();
+const mockCheckKeywordCase = jest.fn();
+
+jest.mock('../../src/utils/keyword-case', () => ({
+  ...jest.requireActual('../../src/utils/keyword-case'),
+  checkKeywordCase: (...args) => mockCheckKeywordCase(...args),
+}));
 
 jest.mock('child_process', () => ({
   execSync: (...args) => mockExecSync(...args),
@@ -54,7 +60,8 @@ afterEach(() => {
 
 function setupConfigExists(content = '{"global":{"files":"/src/**/*.abap"},"rules":{}}') {
   mockFsExistsSync.mockReturnValue(true);
-  mockFsReadFileSync.mockReturnValue(content);
+  mockFsReadFileSync.mockImplementation(p => p === '.abaplint-raw.xml'
+    ? '<checkstyle version="8.0"></checkstyle>' : content);
   // readdirSync returns empty by default — no dep files to index
   mockFsReaddirSync.mockReturnValue([]);
 }
@@ -852,6 +859,89 @@ describe('lint command — dependency resolution', () => {
     expect(writtenConfig.global.exclude).toContain('/abap/generated/**');
     // dep file is NOT added to exclude (must be parseable for cross-reference)
     expect(writtenConfig.global.exclude).not.toContain('/abap/zif_bar.intf.abap');
+  });
+});
+
+describe('lint command — embedded keyword checking and changed scope', () => {
+  beforeEach(() => {
+    jest.spyOn(console, 'log').mockImplementation(() => {});
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    setupConfigExists();
+    mockSpawnSync.mockReturnValue({ status: 0 });
+    mockCheckKeywordCase.mockReturnValue([]);
+  });
+
+  function report() {
+    return mockFsWriteFileSync.mock.calls.find(([file]) => file === 'report.xml')?.[1];
+  }
+
+  test('strips agent settings, replaces upstream rule and merges diagnostics', () => {
+    setupConfigExists(JSON.stringify({ global: { files: '/src/**/*.abap' },
+      rules: { keyword_case: { style: 'upper' }, other_rule: true },
+      abapgitAgent: { keywordCase: { enabled: true } } }));
+    mockCheckKeywordCase.mockReturnValue([{ file: 'src/zorder.prog.abap', line: 12, column: 3,
+      message: 'Keyword should be upper case: "write"', source: 'abapgit-agent.keyword_case' }]);
+    lint.execute(['--files', 'src/zorder.prog.abap', '--outformat', 'checkstyle', '--outfile', 'report.xml']);
+    const scoped = JSON.parse(mockFsWriteFileSync.mock.calls[0][1]);
+    expect(scoped.abapgitAgent).toBeUndefined();
+    expect(scoped.rules).toEqual({ keyword_case: false, other_rule: true });
+    expect(mockCheckKeywordCase.mock.calls[0][0]).toEqual(['src/zorder.prog.abap']);
+    expect(report()).toContain('line="12" column="3" severity="error"');
+    expect(report()).toContain('abapgit-agent.keyword_case');
+    expect(report()).toContain('&quot;write&quot;');
+    expect(process.exitCode).toBe(1);
+  });
+
+  test('opt-out preserves upstream rule and does not load the checker', () => {
+    setupConfigExists(JSON.stringify({ global: { files: '/src/**/*.abap' },
+      rules: { keyword_case: true }, abapgitAgent: { keywordCase: { enabled: false } } }));
+    lint.execute(['--files', 'src/zorder.prog.abap']);
+    expect(mockCheckKeywordCase).not.toHaveBeenCalled();
+    expect(JSON.parse(mockFsWriteFileSync.mock.calls[0][1]).rules.keyword_case).toBe(true);
+  });
+
+  test('fails visibly and cleans temporary files if embedded parsing cannot run', () => {
+    setupConfigExists(JSON.stringify({ global: { files: '/src/**/*.abap' },
+      abapgitAgent: { keywordCase: { enabled: true } } }));
+    mockCheckKeywordCase.mockImplementation(() => { throw new Error('parser unavailable'); });
+    lint.execute(['--files', 'src/zorder.prog.abap']);
+    expect(process.exitCode).toBe(1);
+    expect(console.error).toHaveBeenCalledWith('Embedded keyword check failed: parser unavailable');
+    expect(mockFsUnlinkSync).toHaveBeenCalledWith('.abaplint-local.json');
+    expect(mockFsUnlinkSync).toHaveBeenCalledWith('.abaplint-raw.xml');
+  });
+
+  test('rejects malformed agent settings before running engines', () => {
+    setupConfigExists(JSON.stringify({ global: { files: '/src/**/*.abap' },
+      abapgitAgent: { keywordCase: { enabled: 'true' } } }));
+    expect(() => lint.execute(['--files', 'src/zorder.prog.abap'])).toThrow(/booleans/);
+    expect(mockSpawnSync).not.toHaveBeenCalled();
+  });
+
+  test('warnings and infos stay in the report without failing; errors still fail', () => {
+    for (const severity of ['warning', 'info', 'error']) {
+      process.exitCode = undefined;
+      mockFsReadFileSync.mockImplementation(file => file === '.abaplint-raw.xml'
+        ? `<checkstyle><file name="src/zorder.prog.abap"><error column="2" message="message" severity="${severity}" line="1" source="upstream"/></file></checkstyle>`
+        : '{"global":{"files":"/src/**/*.abap"},"rules":{}}');
+      lint.execute(['--files', 'src/zorder.prog.abap', '--outformat', 'checkstyle', '--outfile', 'report.xml']);
+      expect(mockFsWriteFileSync.mock.calls.at(-1)[1]).toContain(`severity="${severity}"`);
+      expect(process.exitCode).toBe(severity === 'error' ? 1 : undefined);
+    }
+  });
+
+  test('rejects non-Checkstyle output instead of fabricating success', () => {
+    mockFsReadFileSync.mockImplementation(file => file === '.abaplint-raw.xml'
+      ? 'invalid report' : '{"global":{"files":"/src/**/*.abap"},"rules":{}}');
+    lint.execute(['--files', 'src/zorder.prog.abap']);
+    expect(process.exitCode).toBe(1);
+  });
+
+  test('rejects --all instead of scanning the repository or falling back to Git detection', () => {
+    expect(() => lint.execute(['--all'])).toThrow(/--all is not supported/);
+    expect(mockExecSync).not.toHaveBeenCalled();
+    expect(mockFsReaddirSync).not.toHaveBeenCalled();
+    expect(mockSpawnSync).not.toHaveBeenCalled();
   });
 });
 

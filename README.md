@@ -69,6 +69,7 @@ abapgit-agent pull                                         # Pull and activate
 abapgit-agent pull --files src/zcl_my_class.clas.abap     # Pull specific files
 abapgit-agent syntax --files src/zcl_my_class.clas.abap   # Check syntax before commit
 abapgit-agent inspect --files src/zcl_my_class.clas.abap  # Code Inspector after pull
+abapgit-agent lint                                      # Static checks on changed sources
 abapgit-agent unit --files src/zcl_my_test.clas.testclasses.abap  # Run AUnit tests
 abapgit-agent run --class ZCL_MY_RUNNER                   # Execute class headlessly
 abapgit-agent run --program ZMY_PROGRAM                   # Execute report/program headlessly

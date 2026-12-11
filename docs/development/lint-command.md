@@ -11,6 +11,8 @@ parent: Development Commands
 
 Run abaplint static analysis on changed ABAP files. Scopes the check to only the files that
 changed (relative to a base branch or the last commit) so feedback is fast even in large repos.
+There is no `--all` option: both upstream and embedded checks stay scoped to changed or
+explicitly selected files, avoiding repository-wide checks in large repositories.
 
 Does **not** require an ABAP connection — analyzes local source files. `npx` may need network access to download abaplint.
 
@@ -56,6 +58,68 @@ abapgit-agent lint --outformat checkstyle --outfile reports/abaplint-results.xml
 
 ---
 
+## Embedded Keyword-Only Check
+
+This opt-in check is delivered with `abapgit-agent`, not installed as a custom abaplint
+plugin. Enable it in the same `.abaplint.json` used locally and in CI:
+
+```json
+{
+  "global": { "files": "/src/**/*.abap" },
+  "rules": { "keyword_case": false },
+  "abapgitAgent": {
+    "keywordCase": {
+      "enabled": true,
+      "ignoreGlobalDefinitions": true
+    }
+  }
+}
+```
+
+- `enabled` defaults to `false`. Repositories without this setting keep normal abaplint
+  rules. Unknown agent settings and non-boolean values fail visibly.
+- When enabled, the agent removes the `abapgitAgent` section from the temporary config
+  passed to upstream abaplint and disables upstream `keyword_case` for that invocation.
+  The repository config is never rewritten; all other rules remain enabled as configured.
+- A bundled, pinned `@abaplint/core` parser distinguishes grammar keyword nodes from
+  identifier nodes. Keywords must be uppercase; identifiers such as `SalesOrderID`, CDS
+  view names and implementation method names are not case-checked. Comments, literals
+  and string-template text are not scanned as keywords.
+- `ignoreGlobalDefinitions` defaults to `true`: skip global class/interface definition
+  sections and global CLASS IMPLEMENTATION/ENDCLASS boundaries. Local definitions and
+  method bodies are still checked. Set it to `false` to check those global sections too.
+- Only `.abap` files are checked by the embedded rule. DDLS/BDEF/DDLX retain their upstream
+  parser/rules. Expanded macros and native SQL are not keyword-checked; unparseable ABAP
+  fails with a parser diagnostic instead of being silently treated as clean.
+- Diagnostics use `abapgit-agent.keyword_case`, retain exact file/line/column positions,
+  and merge into the normal text/Checkstyle report. All offending keyword tokens are
+  reported: there is no hidden ten-entry cap and no automatic source rewriting.
+- Existing global exclusions and `global.noIssues` are respected. Dependency sources are
+  available to upstream abaplint for resolution, but only selected/changed sources are
+  reported by either checker.
+- Both engines' warnings are displayed but only error-severity findings fail the command.
+  Tool errors, missing/non-Checkstyle reports and embedded parser failures remain fatal.
+
+The pinned parser requires **Node.js 22 or newer when this feature is enabled**. It is an
+optional package dependency to avoid raising the Node.js requirement for existing commands;
+installations using `--omit=optional` cannot enable this check and fail with an actionable
+message. Upstream abaplint is still invoked through `npx @abaplint/cli@latest`.
+
+### Delivery and CI
+
+Upgrade the installed agent on developer machines and Jenkins, then enable the setting in
+an ABAP repository. Jenkins defaults to `lintScope: 'changed'`, using the existing `--files`
+path; reusable lint stages also use changed files. The pre-existing explicit
+`lintScope: 'full'` remains an upstream-only compatibility mode, not the embedded checker
+path. Jenkins should gate error severity, not all warnings. Deploy the agent before the
+corresponding shared-library change. Plain `npx abaplint` cannot run the
+embedded rule; use the agent entry point for enforcement.
+
+Verification requires real parser fixtures (keywords versus identifiers/comments/literals,
+SQL, generated/local definitions, more than ten findings, parse failures) plus command
+integration tests for opt-in stripping, scopes, merged XML, warnings and failure cleanup.
+Mocked Jenkins tests verify routing and gates; they are not native Jenkins/SAP evidence.
+
 ## File Detection
 
 When `--files` is not given, changed files are detected automatically:
@@ -87,7 +151,8 @@ SRVD (`.srvdsrv`/`.assrvd`) and DCLS (`.asdcls`) sources are not parsed by abapl
 5. Run `npx @abaplint/cli@latest` in checkstyle mode to a temp file, then filter output to only the originally changed files (dependency files are included for cross-reference resolution but their issues are suppressed)
 6. Print results as human-readable text (or write checkstyle XML if `--outformat checkstyle`)
 7. Delete the temporary config and raw output files
-8. Exit with non-zero if any issues were found in changed files, or abaplint could not produce a usable report
+8. When opted in, run the embedded keyword-only parser on the selected ABAP files and merge its diagnostics
+9. Exit with non-zero if error-severity issues were found in selected files, or either engine could not complete safely
 
 ---
 
