@@ -2,6 +2,23 @@
 title: Release Notes
 ---
 
+## v1.24.3
+
+### New Features
+
+- Opt-in embedded keyword-only lint checks.
+
+### Improvements
+
+- Limit keyword checks to selected or Git-changed files.
+- Preserve identifiers when checking keyword capitalization.
+- Report all keyword violations within selected files.
+
+---
+
+---
+
+
 ## v1.24.2
 
 ### Bug Fixes
