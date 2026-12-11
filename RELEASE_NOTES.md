@@ -2,6 +2,17 @@
 title: Release Notes
 ---
 
+## v1.24.4
+
+### Bug Fixes
+
+- Fix keyword casing checks at same-name local class boundaries.
+
+---
+
+---
+
+
 ## v1.24.3
 
 ### New Features
