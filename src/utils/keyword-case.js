@@ -67,7 +67,7 @@ function checkKeywordCase(files, config, settings) {
             if (type instanceof definitionEnd) definitionEnd = undefined;
             continue;
           }
-          if (type instanceof core.Statements.ClassImplementation
+          if (object.getType() === 'CLAS' && type instanceof core.Statements.ClassImplementation
               && statement.getTokens()[1]?.getStr().toLowerCase() === object.getName().toLowerCase()) {
             globalImplementation = true;
             continue;

@@ -99,6 +99,23 @@ endclass.`);
   expect(casing(issues).some(issue => issue.line === 9)).toBe(true);
 });
 
+test('checks local implementation boundaries when the class has the report name', () => {
+  const issues = check(`REPORT zorder.
+CLASS zorder DEFINITION.
+PUBLIC SECTION.
+METHODS run.
+ENDCLASS.
+class zorder implementation.
+METHOD run.
+ENDMETHOD.
+endclass.`);
+  expect(issues.map(issue => [issue.line, issue.column, issue.message])).toEqual([
+    [6, 1, 'Keyword should be upper case: "class"'],
+    [6, 14, 'Keyword should be upper case: "implementation"'],
+    [9, 1, 'Keyword should be upper case: "endclass"'],
+  ]);
+});
+
 test('returns parser errors rather than silently accepting unknown statements', () => {
   const issues = check('REPORT zorder.\nNOT_AN_ABAP_STATEMENT.');
   expect(issues.some(issue => issue.source === 'abapgit-agent.keyword_case_parser')).toBe(true);
