@@ -40,6 +40,8 @@ abapPipeline(
     abaplintConfig  : '.abaplint.json',
     lintScope       : 'changed',
     timeout         : 30,
+    // Shared across branches and the CI-test job; never key this by build/user.
+    abapResource    : 'abapgit-agent-ci-fixtures',
     agentRepoUrl    : agentUrl,
     afterTests      : {
         configFileProvider([configFile(fileId: cfgFileId, variable: 'CONFIG_FILE')]) {

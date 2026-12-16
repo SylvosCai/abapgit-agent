@@ -12,6 +12,27 @@ The test suite is **self-organizing**: on the first run it automatically clones 
 required test repos and activates the necessary ABAP objects. Subsequent runs skip
 any setup that is already in place.
 
+## Exclusive Jenkins execution
+
+The agent Jenkinsfile opts into the shared library's
+`abapResource: 'abapgit-agent-ci-fixtures'`. The CI-test job uses the same resource:
+different branch/PR builds may prepare and lint in parallel, then wait before
+Activate. The lock covers backend activation, ABAP checks and the complete
+`npm run test:all` hook, including automatic fixture setup and existing cleanup.
+JS-only builds also lock their final hook. Tests are not skipped when busy.
+
+Deploy the updated shared library before the consumer Jenkinsfiles and ensure
+Jenkins Lockable Resources is installed. With this option the 30-minute setting
+applies separately to preparation and protected execution, not queue waiting.
+Waiting retains the allocated agent; checkout and credential resolution are
+outside these phase budgets. The lock is controller-wide, not cross-controller.
+Every other job that deploys this backend or changes these fixtures must use the
+same resource; a local CLI run is not protected by Jenkins.
+
+Cancellation releases the Jenkins lock but does not necessarily stop remote
+SAP work or restore fixture state. Check for outstanding jobs and a healthy
+baseline before resuming after an abort; never force-unlock an active test.
+
 ## Prerequisites
 
 | Requirement | Notes |
