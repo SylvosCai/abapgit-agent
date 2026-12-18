@@ -12,6 +12,7 @@
  *
  * Test sequence (all steps depend on ABAP system state from the previous step):
  *
+ *   Seed:    reset the extra conflict-test interface on feature/test-branch
  *   Reset:   pull --url ... --branch v0.1.0 --conflict-mode ignore  → idempotent baseline
  *   Step 1:  pull --url ... --branch v0.1.0  (no --files)           → no conflict (same ref)
  *            verify: only get_message
@@ -42,6 +43,7 @@ function runPull(repoRoot, branch, extraArgs = []) {
     'pull',
     '--url', TEST_REPO_URL,
     '--branch', branch,
+    '--transport', "''",
     // No --files — exercises the full-pull path
     ...extraArgs
   ].join(' ');
@@ -77,6 +79,19 @@ function runFullPullTests(repoRoot, { printSubHeader, printInfo, printSuccess, p
   printInfo(`Test object:     ${TEST_OBJECT}`);
   printInfo('');
 
+  // v0.1.0 omits this fixture, so its reset cannot replace an old weak baseline.
+  printInfo(colorize('cyan', 'Seed: reset the extra conflict-test interface'));
+  {
+    const { output, exitCode } = runPull(repoRoot, 'feature/test-branch', [
+      '--files', 'src/zif_abgagt_conflict_test.intf.abap', '--conflict-mode', 'ignore'
+    ]);
+    if (exitCode !== 0 || !output.includes('Pull completed')) {
+      printError(`✗ conflict-test fixture reset failed — cannot continue\n${output.trim()}`);
+      return { success: false, results, duration: '0.0', passedCount: 0, totalCount: 9 };
+    }
+    printSuccess('✓ conflict-test fixture baseline reset');
+  }
+
   // ─── Reset: establish known baseline on v0.1.0 ─────────────────────────────
   printInfo(colorize('cyan', 'Reset: establish baseline on v0.1.0 (--conflict-mode ignore, no --files)'));
   {
@@ -85,7 +100,7 @@ function runFullPullTests(repoRoot, { printSubHeader, printInfo, printSuccess, p
       printSuccess('✓ baseline reset to v0.1.0');
     } else {
       printError('✗ baseline reset failed — cannot continue');
-      printError(`  ${output.split('\n').find(l => l.includes('Error') || l.includes('failed')) || ''}`);
+      printError(output.trim());
       return { success: false, results, duration: '0.0', passedCount: 0, totalCount: 9 };
     }
   }
@@ -98,7 +113,7 @@ function runFullPullTests(repoRoot, { printSubHeader, printInfo, printSuccess, p
     const passed = exitCode === 0 && output.includes('Pull completed');
     passed
       ? printSuccess('✓ full pull v0.1.0 succeeded without conflict')
-      : printError(`✗ expected no conflict on same ref\n  ${output.split('\n').find(l => l.trim()) || ''}`);
+      : printError(`✗ expected no conflict on same ref\n${output.trim()}`);
     results.push({ name: 'full pull: no conflict on same ref (v0.1.0)', passed });
   }
 
@@ -123,7 +138,7 @@ function runFullPullTests(repoRoot, { printSubHeader, printInfo, printSuccess, p
     const passed = exitCode === 0 && output.includes('Pull completed');
     passed
       ? printSuccess('✓ full pull v1.0.0 succeeded')
-      : printError(`✗ expected pull to succeed\n  exitCode=${exitCode}\n  ${output.split('\n').find(l => l.includes('Error')) || ''}`);
+      : printError(`✗ expected pull to succeed\n  exitCode=${exitCode}\n${output.trim()}`);
     results.push({ name: 'full pull: v1.0.0 (same-user branch switch)', passed });
   }
 
@@ -147,7 +162,7 @@ function runFullPullTests(repoRoot, { printSubHeader, printInfo, printSuccess, p
     const passed = exitCode === 0 && output.includes('Pull completed');
     passed
       ? printSuccess('✓ full pull feature/test-branch succeeded')
-      : printError(`✗ expected pull to succeed\n  exitCode=${exitCode}\n  ${output.split('\n').find(l => l.includes('Error')) || ''}`);
+      : printError(`✗ expected pull to succeed\n  exitCode=${exitCode}\n${output.trim()}`);
     results.push({ name: 'full pull: feature/test-branch (same-user branch switch)', passed });
   }
 
@@ -171,7 +186,7 @@ function runFullPullTests(repoRoot, { printSubHeader, printInfo, printSuccess, p
     const passed = exitCode === 0 && output.includes('Pull completed');
     passed
       ? printSuccess('✓ full pull main succeeded')
-      : printError(`✗ expected pull to succeed\n  exitCode=${exitCode}\n  ${output.split('\n').find(l => l.includes('Error')) || ''}`);
+      : printError(`✗ expected pull to succeed\n  exitCode=${exitCode}\n${output.trim()}`);
     results.push({ name: 'full pull: main (same-user branch switch)', passed });
   }
 
@@ -196,7 +211,7 @@ function runFullPullTests(repoRoot, { printSubHeader, printInfo, printSuccess, p
     const passed = exitCode === 0 && output.includes('Pull completed');
     passed
       ? printSuccess('✓ branch switch with identical content succeeded without conflict (full pull)')
-      : printError(`✗ expected no conflict when content is identical across refs\n  ${output.split('\n').find(l => l.trim()) || ''}`);
+      : printError(`✗ expected no conflict when content is identical across refs\n${output.trim()}`);
     results.push({ name: 'full pull: no conflict on branch switch with identical content', passed });
   }
   printInfo('');

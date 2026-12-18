@@ -66,7 +66,7 @@ Developer A pulls branch b1 (baseline: branch=b1, sha=abc, last_pulled_by=A)
   → BRANCH_SWITCH conflict (last_pulled_by=A ≠ sy-uname=B)
 ```
 
-Same-user branch switches are always safe — if you pulled branch b1 and now want to pull b2, it passes through:
+Same-user branch switches pass through only when the earlier content checks find no conflicting local change. `SYSTEM_EDIT` is checked first and protects your own edits too:
 
 ```
 You pull branch b1 (baseline: branch=b1, sha=abc, last_pulled_by=YOU)
@@ -89,19 +89,22 @@ After every successful pull, a baseline is written to this transparent table:
 | `devclass` | `devclass` | Package (refreshed from TADIR on every pull — handles package moves) |
 
 > **DEVC objects excluded** — `package.devc.xml` always parses to `obj_type=DEVC, obj_name=PACKAGE` regardless of which repository it belongs to. Storing it would cause spurious BRANCH_SWITCH conflicts when different users pull different repositories on a shared system. Package description text has no code worth protecting, so DEVC is skipped entirely.
-| `last_git_sha` | `string(40)` | SHA of the pulled file content |
+| `last_git_sha` | `string(40)` | HMAC-SHA1 fingerprint of pulled content; comparable DD04V for supported DTEL files |
 | `last_branch` | `string(255)` | Branch that was pulled |
 | `last_pulled_at` | `timestampl` | When the pull happened |
 | `last_pulled_by` | `syuname` | Who performed the pull |
-| `sys_changed_by` | `syuname` | Who last pulled (stored for conflict report) |
+| `sys_changed_by` | `syuname` | Legacy cached pull user, not the actual editor; not used for editor attribution |
 
 ### Detection Logic
 
 Before calling `deserialize()`, for each file being pulled:
 
 ```
-current_sha     = SHA-1( incoming git file content )
-local_sha       = SHA-1( current ABAP system content, via get_files_local() )
+Require a valid 40-hex-digit baseline before any idempotency shortcut.
+Hash/crypto failures abort; there is no length/content fallback.
+
+current_sha     = HMAC-SHA1( incoming git file content )
+local_sha       = HMAC-SHA1( current ABAP system content, via get_files_local() )
 
 git_changed     = current_sha ≠ last_git_sha      (git changed since last pull)
 sys_changed     = local_sha   ≠ last_git_sha       (system changed since last pull)
@@ -118,18 +121,32 @@ LOCAL_EDIT:     sys_changed AND NOT git_changed
 Safe (no conflict):
   - git changed only, same branch           → fast-forward update
   - branch switched, same SHA              → branches have identical content
-  - branch switched, same user             → intentional switch, safe
+  - branch switched, same user             → allowed only after content checks
   - local_sha = current_sha (any scenario) → idempotent pull, system already up to date
   - no baseline (first pull)               → skipped, baseline created after pull
 ```
 
 ### Why Content SHA (Not Timestamps)
 
-VRSD (SAP version management) is only updated when objects are added to transport requests. Objects in local packages (prefix `$`) never get VRSD entries, making timestamp-based detection unreliable. Content SHA comparison works for all package types.
+VRSD (SAP version management) is only updated when objects are added to transport requests. Objects in local packages (prefix `$`) never get VRSD entries, making timestamp-based detection unreliable. Content SHA comparison works for all package types. The fingerprint is for change detection, not authentication.
+
+### Fingerprint Compatibility and Limits
+
+The existing HMAC-SHA1 algorithm, fixed key and metadata schema are retained. Valid fingerprints from earlier successful pulls remain comparable; there is no new hash algorithm or table migration.
+
+Historical `sha_...` length/content fallbacks, empty values and malformed fingerprints cannot establish a trustworthy baseline. Normal conflict-checked pulls abort with an object-specific error, even when current Git and native content match. Review the exact Git/native contents before approving a narrowly scoped successful pull to refresh that object's baseline. Do not clear the table or bulk-fill baselines from current native content.
+
+Git and native serialization are compared with object-specific source policy. For simple elementary CHAR DTEL files containing only DD04V, typed comparison preserves meaningful fields and accounts for omitted default OUTPUTLEN, field ordering, technical change timestamps and the unrecognized PARAMID element that abapGit discards. Explicit nondefault OUTPUTLEN and the actual MEMORYID field remain protected. Unknown fields, duplicate fields, overflow, domain/conversion-exit definitions, translations, longtexts and other business nodes stay exact rather than being discarded.
+
+Successful pulls store the comparable DD04V fingerprint for these supported DTEL files. Raw legacy content remains a baseline candidate; an unchanged comparable Git/native pair still uses the existing idempotency shortcut, only after validating the baseline. An old handcrafted baseline that cannot be matched safely can still conflict and requires object-specific review, not an automatic reset. The HMAC algorithm and metadata schema do not change.
+
+Other serializer-only differences can produce conservative false conflicts; no blanket whitespace normalization or same-user bypass is applied. This is not a transaction lock or an atomic guarantee against edits made between the conflict check and deserialization. Coordinate imports with other editors when that matters.
+
+Crypto failures now report their cause and abort instead of returning a weak fingerprint. If the installed crypto API fails, pulls remain blocked until that failure is resolved. No post-import native checkpoint or abapGit API change is required by this design.
 
 ### Bootstrap Behavior (First Pull)
 
-No baseline exists → baseline comparison is skipped → source guards and import/activation still run → baseline written only after success.
+No baseline exists → baseline comparison is skipped, but hashing is preflighted before import → source guards and import/activation still run → baseline written only after success.
 
 For BDEF/SRVD/DDLX, exactly one native source per identity is required. Missing, duplicate or malformed sources and required local read/UTF-8 failures abort before deserialization, even on the first pull or with `--conflict-mode ignore`. Canonical and legacy SRVD files together count as duplicate source.
 
@@ -154,7 +171,7 @@ Pull aborted — 1 conflict(s) detected
 
 Object:        CLAS ZCL_MY_CLASS
 Conflict type: LOCAL_EDIT
-System modified after last pull by DEVELOPER1
+Local content differs from the baseline; editor unknown (last pull by DEVELOPER1)
 Git content unchanged — pull would overwrite local edits
 
 To override: abapgit-agent pull --conflict-mode ignore
@@ -164,7 +181,7 @@ To override: abapgit-agent pull --conflict-mode ignore
 Object:        CLAS ZCL_MY_CLASS
 Conflict type: SYSTEM_EDIT
 Git changed:   abc1234... → def5678...
-System changed by DEVELOPER2 (after last pull by DEVELOPER1)
+Local content differs from the baseline; editor unknown (last pull by DEVELOPER1)
 ```
 
 ```
@@ -188,7 +205,7 @@ Pull proceeds as normal — no additional output. Baseline is silently updated a
 | `abap/zabgagt_obj_meta.tabl.xml` | Metadata tracking table |
 | `abap/zif_abgagt_conflict_detector.intf.abap` | Conflict detector interface |
 | `abap/zcl_abgagt_conflict_detector.clas.abap` | Core detection logic |
-| `abap/zcl_abgagt_conflict_detector.clas.testclasses.abap` | ABAP unit tests (19 tests) |
+| `abap/zcl_abgagt_conflict_detector.clas.testclasses.abap` | ABAP unit tests |
 | `abap/zif_abgagt_agent.intf.abap` | `iv_conflict_mode` added to `pull()` |
 | `abap/zcl_abgagt_agent.clas.abap` | Conflict check + metadata store in `pull()`; generic source-policy delegation |
 | `abap/zif_abgagt_source_file_policy.intf.abap` | Generic source-file policy interface |
@@ -237,11 +254,11 @@ CLI --conflict-mode flag  >  .abapgit-agent.json conflictDetection.mode  >  "abo
 ## Key Behaviors
 
 1. **Always on by default** — `abort` is the default; use `--conflict-mode ignore` or project config to bypass
-2. **First pull skips baseline comparison** — source guards, deserialization and activation still apply; success is not guaranteed
+2. **First pull skips baseline comparison** — hashing is still preflighted before import; source guards, deserialization and activation still apply; success is not guaranteed
 3. **Per-object tracking** — each object has its own baseline
 4. **Content SHA, not timestamps** — works for all package types including local `$` packages
 5. **Store after success only** — baseline never updated when pull fails or is aborted
 6. **DEVCLASS auto-refreshed** — `devclass` is read from TADIR on every pull; package moves are handled automatically
-7. **Idempotent pulls are safe** — if the system already has the incoming content (`local_sha = current_sha`), all conflict checks are skipped. This handles "edit in ADT → export to git → commit → pull" without false positives.
-8. **BRANCH_SWITCH is user-aware** — only fires when a *different* user last pulled from another branch (unexpected shared-system state). Same user switching branches intentionally always passes through.
+7. **Idempotent pulls require a trusted baseline** — after baseline validation, matching system/incoming content (`local_sha = current_sha`) skips content conflict checks. Hash failures and weak historical fingerprints still abort.
+8. **BRANCH_SWITCH is user-aware** — only fires when a *different* user last pulled from another branch (unexpected shared-system state). The earlier `SYSTEM_EDIT` check still protects changes made by the same user.
 9. **DEVC objects are never tracked** — `package.devc.xml` is skipped in both conflict detection and metadata storage to prevent cross-repo false positives on shared systems.

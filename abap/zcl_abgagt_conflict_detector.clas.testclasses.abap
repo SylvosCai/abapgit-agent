@@ -29,8 +29,8 @@ CLASS ltcl_conflict_detector DEFINITION FOR TESTING DURATION SHORT RISK LEVEL HA
     METHODS bdef_extra_blank_line FOR TESTING RAISING zcx_abapgit_exception.
 
     " --- store_pull_metadata / read back via check ---
-    METHODS test_store_creates_baseline     FOR TESTING.
-    METHODS test_store_updates_existing     FOR TESTING.
+    METHODS test_store_creates_baseline     FOR TESTING RAISING zcx_abapgit_exception.
+    METHODS test_store_updates_existing     FOR TESTING RAISING zcx_abapgit_exception.
 
     " --- get_conflict_report ---
     METHODS test_report_type1_contains_key  FOR TESTING.
@@ -39,11 +39,26 @@ CLASS ltcl_conflict_detector DEFINITION FOR TESTING DURATION SHORT RISK LEVEL HA
     METHODS test_report_empty_no_conflict   FOR TESTING.
 
     " --- calculate_sha ---
-    METHODS test_sha_same_content           FOR TESTING.
-    METHODS test_sha_different_content      FOR TESTING.
-    METHODS test_sha_empty_content          FOR TESTING.
+    METHODS test_sha_same_content           FOR TESTING RAISING zcx_abapgit_exception.
+    METHODS test_sha_different_content      FOR TESTING RAISING zcx_abapgit_exception.
+    METHODS test_sha_empty_content          FOR TESTING RAISING zcx_abapgit_exception.
+    METHODS hmac_known_vector               FOR TESTING RAISING zcx_abapgit_exception.
+    METHODS long_prefix_differs             FOR TESTING RAISING zcx_abapgit_exception.
+    METHODS hash_failure_aborts             FOR TESTING RAISING zcx_abapgit_exception.
+    METHODS first_pull_hash_failure         FOR TESTING RAISING zcx_abapgit_exception.
+    METHODS invalid_hash_aborts             FOR TESTING RAISING zcx_abapgit_exception.
+    METHODS untrusted_baseline_aborts       FOR TESTING RAISING zcx_abapgit_exception.
+    METHODS same_user_edit_protected        FOR TESTING RAISING zcx_abapgit_exception.
+    METHODS hash_failure_preserves_batch    FOR TESTING RAISING zcx_abapgit_exception.
+    METHODS dtel_roundtrip FOR TESTING RAISING zcx_abapgit_exception.
+    METHODS dtel_real_edit_protected FOR TESTING RAISING zcx_abapgit_exception.
+    METHODS dtel_legacy_baseline FOR TESTING RAISING zcx_abapgit_exception.
+    METHODS dtel_weak_baseline FOR TESTING RAISING zcx_abapgit_exception.
 
     " helpers
+    METHODS dtel_xml
+      IMPORTING iv_text TYPE string DEFAULT 'Before' iv_fields TYPE string OPTIONAL
+      RETURNING VALUE(rv_xml) TYPE string.
     METHODS make_file
       IMPORTING iv_obj_type      TYPE tadir-object
                 iv_obj_name      TYPE tadir-obj_name
@@ -63,6 +78,90 @@ CLASS ltcl_conflict_detector DEFINITION FOR TESTING DURATION SHORT RISK LEVEL HA
 ENDCLASS.
 
 CLASS ltcl_conflict_detector IMPLEMENTATION.
+
+  METHOD dtel_xml.
+    rv_xml = |<abapGit version="v1.0.0" serializer="LCL_OBJECT_DTEL" serializer_version="v1.0.0">| &&
+      |<asx:abap xmlns:asx="http://www.sap.com/abapxml" version="1.0"><asx:values><DD04V>| &&
+      |<ROLLNAME>Z_TEST</ROLLNAME><DDLANGUAGE>E</DDLANGUAGE><DDTEXT>{ iv_text }</DDTEXT>| &&
+      |<DATATYPE>CHAR</DATATYPE><LENG>000010</LENG>{ iv_fields }</DD04V>| &&
+      |</asx:values></asx:abap></abapGit>|.
+  ENDMETHOD.
+
+  METHOD dtel_roundtrip.
+    DATA(lv_before) = dtel_xml( iv_fields = '<PARAMID>BUK</PARAMID>' ).
+    DATA(lv_native) = dtel_xml( iv_fields = '<OUTPUTLEN>000010</OUTPUTLEN>' ).
+    mo_cut->store_pull_metadata( it_files = VALUE #( ( make_file(
+      iv_obj_type = 'DTEL' iv_obj_name = 'Z_TEST' iv_content = lv_before ) ) ) iv_branch = 'main' ).
+    SELECT SINGLE last_git_sha FROM zabgagt_obj_meta WHERE obj_type = 'DTEL' AND obj_name = 'Z_TEST'
+      INTO @DATA(lv_baseline).
+    DATA(ls_source) = NEW zcl_abgagt_source_compare( )->zif_abgagt_source_compare~prepare(
+      iv_obj_type = 'DTEL' iv_source = lv_before ).
+    cl_abap_unit_assert=>assert_equals( act = lv_baseline exp = mo_cut->calculate_sha( ls_source-comparable_source ) ).
+    cl_abap_unit_assert=>assert_differs( act = lv_baseline exp = mo_cut->calculate_sha( lv_before ) ).
+    DATA(lt_conflicts) = mo_cut->check_conflicts( it_files = VALUE #( ( make_file(
+      iv_obj_type = 'DTEL' iv_obj_name = 'Z_TEST'
+      iv_content = dtel_xml( iv_text = 'After' iv_fields = '<PARAMID>BUK</PARAMID>' )
+      iv_local_content = lv_native ) ) ) iv_branch = 'main' ).
+    cl_abap_unit_assert=>assert_initial( lt_conflicts ).
+  ENDMETHOD.
+
+  METHOD dtel_real_edit_protected.
+    DATA(lv_before) = dtel_xml( iv_fields = '<PARAMID>BUK</PARAMID>' ).
+    mo_cut->store_pull_metadata( it_files = VALUE #( ( make_file(
+      iv_obj_type = 'DTEL' iv_obj_name = 'Z_TEST' iv_content = lv_before ) ) ) iv_branch = 'main' ).
+    DATA(lt_conflicts) = mo_cut->check_conflicts( it_files = VALUE #( ( make_file(
+      iv_obj_type = 'DTEL' iv_obj_name = 'Z_TEST' iv_content = dtel_xml( iv_text = 'After' )
+      iv_local_content = dtel_xml( iv_text = 'Developer edit' iv_fields = '<OUTPUTLEN>000010</OUTPUTLEN>' ) ) ) )
+      iv_branch = 'main' ).
+    cl_abap_unit_assert=>assert_equals( act = lt_conflicts[ 1 ]-conflict_type exp = 'SYSTEM_EDIT' ).
+    DATA(lt_fields) = VALUE string_table( ( `<OUTPUTLEN>000020</OUTPUTLEN>` ) ( `<MEMORYID>BUK</MEMORYID>` ) ).
+    LOOP AT lt_fields INTO DATA(lv_fields).
+      lt_conflicts = mo_cut->check_conflicts( it_files = VALUE #( ( make_file(
+        iv_obj_type = 'DTEL' iv_obj_name = 'Z_TEST' iv_content = lv_before
+        iv_local_content = dtel_xml( iv_fields = lv_fields ) ) ) ) iv_branch = 'main' ).
+      cl_abap_unit_assert=>assert_equals( act = lt_conflicts[ 1 ]-conflict_type exp = 'LOCAL_EDIT' ).
+    ENDLOOP.
+  ENDMETHOD.
+
+  METHOD dtel_legacy_baseline.
+    DATA(lv_native) = dtel_xml( iv_fields = '<OUTPUTLEN>000010</OUTPUTLEN>' ).
+    DATA(lv_git) = dtel_xml( iv_fields = '<PARAMID>BUK</PARAMID>' ).
+    DATA lt_meta TYPE STANDARD TABLE OF zabgagt_obj_meta WITH EMPTY KEY.
+    DATA(lt_baselines) = VALUE string_table( ( lv_native ) ( lv_git ) ).
+    LOOP AT lt_baselines INTO DATA(lv_old_source).
+      go_env->clear_doubles( ).
+      lt_meta = VALUE #( ( make_meta_row( iv_obj_type = 'DTEL' iv_obj_name = 'Z_TEST'
+        iv_git_sha = mo_cut->calculate_sha( lv_old_source ) iv_branch = 'main' iv_sys_ts = 0 ) ) ).
+      go_env->insert_test_data( lt_meta ).
+      DATA(lv_incoming) = COND string( WHEN lv_old_source = lv_native THEN dtel_xml( iv_text = 'After' ) ELSE lv_git ).
+      DATA(lt_conflicts) = mo_cut->check_conflicts( it_files = VALUE #( ( make_file(
+        iv_obj_type = 'DTEL' iv_obj_name = 'Z_TEST' iv_content = lv_incoming iv_local_content = lv_native ) ) )
+        iv_branch = 'main' ).
+      cl_abap_unit_assert=>assert_initial( lt_conflicts ).
+      IF lv_old_source = lv_git.
+        lt_conflicts = mo_cut->check_conflicts( it_files = VALUE #( ( make_file(
+          iv_obj_type = 'DTEL' iv_obj_name = 'Z_TEST' iv_content = dtel_xml( iv_text = 'After' )
+          iv_local_content = lv_native ) ) ) iv_branch = 'main' ).
+        cl_abap_unit_assert=>assert_equals( act = lt_conflicts[ 1 ]-conflict_type exp = 'SYSTEM_EDIT' ).
+      ENDIF.
+    ENDLOOP.
+  ENDMETHOD.
+
+  METHOD dtel_weak_baseline.
+    DATA lt_meta TYPE STANDARD TABLE OF zabgagt_obj_meta WITH EMPTY KEY.
+    lt_meta = VALUE #( ( make_meta_row( iv_obj_type = 'DTEL' iv_obj_name = 'Z_TEST'
+      iv_git_sha = 'sha_123_XML' iv_branch = 'main' iv_sys_ts = 0 ) ) ).
+    go_env->insert_test_data( lt_meta ).
+    TRY.
+        mo_cut->check_conflicts( it_files = VALUE #( ( make_file(
+          iv_obj_type = 'DTEL' iv_obj_name = 'Z_TEST' iv_content = dtel_xml( iv_fields = '<PARAMID>BUK</PARAMID>' )
+          iv_local_content = dtel_xml( iv_fields = '<OUTPUTLEN>000010</OUTPUTLEN>' ) ) ) ) iv_branch = 'main' ).
+        cl_abap_unit_assert=>fail( 'Weak DTEL baseline must not bypass normalization' ).
+      CATCH zcx_abapgit_exception INTO DATA(lx_error).
+        cl_abap_unit_assert=>assert_true( act = xsdbool(
+          contains( val = lx_error->get_text( ) sub = 'Untrusted conflict baseline' ) ) ).
+    ENDTRY.
+  ENDMETHOD.
 
   METHOD class_setup.
     go_env = cl_osql_test_environment=>create(
@@ -179,7 +278,7 @@ CLASS ltcl_conflict_detector IMPLEMENTATION.
     DATA lt_files TYPE zif_abgagt_conflict_detector=>ty_file_entries.
     DATA lv_new_git_content   TYPE string VALUE 'new git content'.
     DATA lv_local_adt_content TYPE string VALUE 'locally edited in ADT'.
-    DATA lv_sha_old           TYPE string VALUE 'oldshavalue00000000000000000000000000000'.
+    DATA lv_sha_old           TYPE string VALUE '0123456789012345678901234567890123456789'.
     DATA(lv_sys_ts_baseline)  = CONV timestampl( '20260305103000.0000000' ).
 
     APPEND make_file( iv_obj_type      = 'CLAS'
@@ -318,7 +417,7 @@ CLASS ltcl_conflict_detector IMPLEMENTATION.
                       iv_local_content = lv_local_content1 ) TO lt_files.
     APPEND make_meta_row( iv_obj_type = 'CLAS'
                           iv_obj_name = 'ZCL_CONFLICT'
-                          iv_git_sha  = 'oldshaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+                          iv_git_sha  = '0123456789012345678901234567890123456789'
                           iv_branch   = 'main'
                           iv_sys_ts   = lv_sys_ts_base ) TO lt_meta.
 
@@ -443,8 +542,9 @@ CLASS ltcl_conflict_detector IMPLEMENTATION.
       act = lv_report exp = '*SYSTEM_EDIT*'
       msg = 'Report must contain conflict type' ).
     cl_abap_unit_assert=>assert_char_cp(
-      act = lv_report exp = '*DEVELOPER2*'
-      msg = 'Report must contain who changed in system' ).
+      act = lv_report exp = '*editor unknown*'
+      msg = 'Cached metadata must not be presented as the actual editor' ).
+    cl_abap_unit_assert=>assert_false( xsdbool( lv_report CS 'DEVELOPER2' ) ).
   ENDMETHOD.
 
   "-------------------------------------------------------------------
@@ -640,7 +740,7 @@ CLASS ltcl_conflict_detector IMPLEMENTATION.
   METHOD test_sys_idempotent_safe.
     DATA lt_files TYPE zif_abgagt_conflict_detector=>ty_file_entries.
     DATA lv_new_git_content   TYPE string VALUE 'new content committed to git'.
-    DATA lv_old_baseline_sha  TYPE string VALUE 'oldshavalue00000000000000000000000000000'.
+    DATA lv_old_baseline_sha  TYPE string VALUE '0123456789012345678901234567890123456789'.
     DATA(lv_sys_ts)           = CONV timestampl( '20260305103000.0000000' ).
 
     " local_content = new_git_content → system already has the incoming version
@@ -777,6 +877,111 @@ CLASS ltcl_conflict_detector IMPLEMENTATION.
     DATA(lt_conflicts) = mo_cut->check_conflicts( it_files = lt_files iv_branch = 'main' ).
     cl_abap_unit_assert=>assert_equals( act = lines( lt_conflicts ) exp = 1 ).
     cl_abap_unit_assert=>assert_equals( act = lt_conflicts[ 1 ]-conflict_type exp = 'LOCAL_EDIT' ).
+  ENDMETHOD.
+
+  METHOD hmac_known_vector.
+    cl_abap_unit_assert=>assert_equals(
+      act = to_lower( mo_cut->calculate_sha( `abc` ) )
+      exp = `09f8dc5bbc67b44aad101cea8a7b7824867e71a7` ).
+  ENDMETHOD.
+
+  METHOD long_prefix_differs.
+    DATA(lv_prefix) = repeat( val = `a` occ = 100 ).
+    cl_abap_unit_assert=>assert_differs(
+      act = mo_cut->calculate_sha( |{ lv_prefix }x| )
+      exp = mo_cut->calculate_sha( |{ lv_prefix }y| ) ).
+  ENDMETHOD.
+
+  METHOD hash_failure_aborts.
+    TEST-INJECTION fingerprint.
+      zcx_abapgit_exception=>raise( 'Injected crypto failure' ).
+    END-TEST-INJECTION.
+    TRY.
+        mo_cut->calculate_sha( `source` ).
+        cl_abap_unit_assert=>fail( 'Hash failure must not return a weak fingerprint' ).
+      CATCH zcx_abapgit_exception INTO DATA(lx_hash).
+        cl_abap_unit_assert=>assert_char_cp(
+          act = lx_hash->get_text( ) exp = '*Cannot fingerprint source*Injected crypto failure*' ).
+    ENDTRY.
+  ENDMETHOD.
+
+  METHOD first_pull_hash_failure.
+    TEST-INJECTION fingerprint.
+      zcx_abapgit_exception=>raise( 'Injected crypto failure' ).
+    END-TEST-INJECTION.
+    DATA(lt_files) = VALUE zif_abgagt_conflict_detector=>ty_file_entries(
+      ( obj_type = 'CLAS' obj_name = 'ZCL_FIRST' content = `source` ) ).
+    TRY.
+        mo_cut->check_conflicts( it_files = lt_files iv_branch = 'main' ).
+        cl_abap_unit_assert=>fail( 'First-pull hash failure must abort before import' ).
+      CATCH zcx_abapgit_exception INTO DATA(lx_hash).
+        cl_abap_unit_assert=>assert_char_cp(
+          act = lx_hash->get_text( ) exp = '*Cannot fingerprint source*Injected crypto failure*' ).
+    ENDTRY.
+  ENDMETHOD.
+
+  METHOD invalid_hash_aborts.
+    TEST-INJECTION fingerprint.
+      lv_hash = 'sha_6_source'.
+    END-TEST-INJECTION.
+    TRY.
+        mo_cut->calculate_sha( `source` ).
+        cl_abap_unit_assert=>fail( 'Malformed hash output must abort' ).
+      CATCH zcx_abapgit_exception INTO DATA(lx_hash).
+        cl_abap_unit_assert=>assert_char_cp(
+          act = lx_hash->get_text( ) exp = '*Invalid HMAC-SHA1 fingerprint result*' ).
+    ENDTRY.
+  ENDMETHOD.
+
+  METHOD untrusted_baseline_aborts.
+    DATA(lt_bad_hashes) = VALUE string_table( ( `sha_6_source` ) ( `` ) ( `malformed` ) ).
+    DATA lt_meta TYPE STANDARD TABLE OF zabgagt_obj_meta WITH EMPTY KEY.
+    LOOP AT lt_bad_hashes INTO DATA(lv_bad_hash).
+      go_env->clear_doubles( ).
+      lt_meta = VALUE #( ( obj_type = 'CLAS' obj_name = 'ZCL_TEST' last_git_sha = lv_bad_hash ) ).
+      go_env->insert_test_data( lt_meta ).
+      DATA(lt_files) = VALUE zif_abgagt_conflict_detector=>ty_file_entries(
+        ( obj_type = 'CLAS' obj_name = 'ZCL_TEST' content = `source` local_content = `source` ) ).
+      TRY.
+          mo_cut->check_conflicts( it_files = lt_files iv_branch = 'main' ).
+          cl_abap_unit_assert=>fail( 'An untrusted baseline must abort even an idempotent pull' ).
+        CATCH zcx_abapgit_exception INTO DATA(lx_baseline).
+          cl_abap_unit_assert=>assert_char_cp(
+            act = lx_baseline->get_text( ) exp = '*Untrusted conflict baseline*ZCL_TEST*' ).
+      ENDTRY.
+    ENDLOOP.
+  ENDMETHOD.
+
+  METHOD same_user_edit_protected.
+    DATA(lt_files) = VALUE zif_abgagt_conflict_detector=>ty_file_entries(
+      ( obj_type = 'CLAS' obj_name = 'ZCL_TEST' content = `old` local_content = `old` ) ).
+    mo_cut->store_pull_metadata( it_files = lt_files iv_branch = 'main' ).
+    lt_files[ 1 ]-content = `new in Git`.
+    lt_files[ 1 ]-local_content = `my local edit`.
+    DATA(lt_conflicts) = mo_cut->check_conflicts( it_files = lt_files iv_branch = 'feature/work' ).
+    cl_abap_unit_assert=>assert_equals( act = lines( lt_conflicts ) exp = 1 ).
+    cl_abap_unit_assert=>assert_equals( act = lt_conflicts[ 1 ]-conflict_type exp = 'SYSTEM_EDIT' ).
+    cl_abap_unit_assert=>assert_initial( lt_conflicts[ 1 ]-sys_changed_by ).
+    cl_abap_unit_assert=>assert_initial( lt_conflicts[ 1 ]-sys_changed_at ).
+  ENDMETHOD.
+
+  METHOD hash_failure_preserves_batch.
+    TEST-INJECTION fingerprint.
+      IF iv_content = `bad`.
+        zcx_abapgit_exception=>raise( 'Injected crypto failure' ).
+      ENDIF.
+      lv_hash = '0123456789012345678901234567890123456789'.
+    END-TEST-INJECTION.
+    DATA(lt_files) = VALUE zif_abgagt_conflict_detector=>ty_file_entries(
+      ( obj_type = 'CLAS' obj_name = 'ZCL_FIRST' content = `good` )
+      ( obj_type = 'CLAS' obj_name = 'ZCL_SECOND' content = `bad` ) ).
+    TRY.
+        mo_cut->store_pull_metadata( it_files = lt_files iv_branch = 'main' ).
+        cl_abap_unit_assert=>fail( 'Hash failure must abort metadata storage' ).
+      CATCH zcx_abapgit_exception.
+    ENDTRY.
+    SELECT COUNT( * ) FROM zabgagt_obj_meta INTO @DATA(lv_count).
+    cl_abap_unit_assert=>assert_equals( act = lv_count exp = 0 ).
   ENDMETHOD.
 
   "-------------------------------------------------------------------

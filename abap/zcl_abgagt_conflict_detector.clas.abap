@@ -12,7 +12,8 @@ CLASS zcl_abgagt_conflict_detector DEFINITION PUBLIC FINAL CREATE PUBLIC.
     DATA mo_source_compare TYPE REF TO zif_abgagt_source_compare.
     METHODS matches_baseline
       IMPORTING it_candidates TYPE string_table iv_baseline TYPE zabgagt_obj_meta-last_git_sha
-      RETURNING VALUE(rv_matches) TYPE abap_bool.
+      RETURNING VALUE(rv_matches) TYPE abap_bool
+      RAISING zcx_abapgit_exception.
 ENDCLASS.
 
 CLASS zcl_abgagt_conflict_detector IMPLEMENTATION.
@@ -46,8 +47,20 @@ CLASS zcl_abgagt_conflict_detector IMPLEMENTATION.
         INTO @DATA(ls_baseline).
 
       IF sy-subrc <> 0.
-        " No baseline → first pull, skip conflict check
+        " Preflight the stored fingerprint before a first import can commit.
+        IF ls_file-obj_type = 'DTEL'.
+          DATA(ls_first_source) = mo_source_compare->prepare(
+            iv_obj_type = ls_file-obj_type iv_source = ls_file-content ).
+          zif_abgagt_conflict_detector~calculate_sha( ls_first_source-comparable_source ).
+        ELSE.
+          zif_abgagt_conflict_detector~calculate_sha( ls_file-content ).
+        ENDIF.
         CONTINUE.
+      ENDIF.
+
+      IF NOT matches( val = ls_baseline-last_git_sha regex = '[0-9a-fA-F]{40}' ).
+        zcx_abapgit_exception=>raise(
+          |Untrusted conflict baseline for { ls_file-obj_type } { ls_file-obj_name }; review and rebaseline this object| ).
       ENDIF.
 
       DATA(ls_git_source) = mo_source_compare->prepare(
@@ -89,6 +102,7 @@ CLASS zcl_abgagt_conflict_detector IMPLEMENTATION.
       ENDIF.
 
       " Determine what changed
+      " shortcut: serializer-only differences can conflict; normalize only verified object-specific differences.
       DATA(lv_git_changed)     = xsdbool( lv_current_sha <> ls_baseline-last_git_sha ).
       DATA(lv_sys_changed)     = xsdbool( lv_local_sha <> ls_baseline-last_git_sha ).
       DATA(lv_branch_switched) = xsdbool( iv_branch <> ls_baseline-last_branch ).
@@ -100,13 +114,11 @@ CLASS zcl_abgagt_conflict_detector IMPLEMENTATION.
       IF lv_git_changed = abap_true AND lv_sys_changed = abap_true
          AND lv_current_sha <> lv_local_sha.
         DATA ls_conflict TYPE zif_abgagt_conflict_detector=>ty_conflict.
-        GET TIME STAMP FIELD ls_conflict-sys_changed_at.
         ls_conflict-obj_type       = ls_file-obj_type.
         ls_conflict-obj_name       = ls_file-obj_name.
         ls_conflict-conflict_type  = 'SYSTEM_EDIT'.
         ls_conflict-git_sha_old    = ls_baseline-last_git_sha.
         ls_conflict-git_sha_new    = lv_current_sha.
-        ls_conflict-sys_changed_by = ls_baseline-sys_changed_by.
         ls_conflict-last_pulled_at = ls_baseline-last_pulled_at.
         ls_conflict-last_pulled_by = ls_baseline-last_pulled_by.
         APPEND ls_conflict TO rt_conflicts.
@@ -139,12 +151,10 @@ CLASS zcl_abgagt_conflict_detector IMPLEMENTATION.
       " Pull would silently overwrite local ADT edits — must abort.
       IF lv_git_changed = abap_false AND lv_sys_changed = abap_true.
         CLEAR ls_conflict.
-        GET TIME STAMP FIELD ls_conflict-sys_changed_at.
         ls_conflict-obj_type       = ls_file-obj_type.
         ls_conflict-obj_name       = ls_file-obj_name.
         ls_conflict-conflict_type  = 'LOCAL_EDIT'.
         ls_conflict-git_sha_old    = ls_baseline-last_git_sha.
-        ls_conflict-sys_changed_by = ls_baseline-sys_changed_by.
         ls_conflict-last_pulled_at = ls_baseline-last_pulled_at.
         ls_conflict-last_pulled_by = ls_baseline-last_pulled_by.
         APPEND ls_conflict TO rt_conflicts.
@@ -194,7 +204,13 @@ CLASS zcl_abgagt_conflict_detector IMPLEMENTATION.
     DATA lt_rows TYPE STANDARD TABLE OF zabgagt_obj_meta WITH DEFAULT KEY.
     LOOP AT it_files INTO DATA(ls_file).
       IF ls_file-obj_type = 'DEVC'. CONTINUE. ENDIF.
-      DATA(lv_sha) = zif_abgagt_conflict_detector~calculate_sha( ls_file-content ).
+      DATA(lv_fingerprint_source) = ls_file-content.
+      IF ls_file-obj_type = 'DTEL'.
+        DATA(ls_source) = mo_source_compare->prepare(
+          iv_obj_type = ls_file-obj_type iv_source = ls_file-content ).
+        lv_fingerprint_source = ls_source-comparable_source.
+      ENDIF.
+      DATA(lv_sha) = zif_abgagt_conflict_detector~calculate_sha( lv_fingerprint_source ).
 
       DATA(ls_tadir) = VALUE ty_tadir_entry(
                          lt_tadir[ object   = ls_file-obj_type
@@ -235,8 +251,8 @@ CLASS zcl_abgagt_conflict_detector IMPLEMENTATION.
         WHEN 'SYSTEM_EDIT'.
           rv_report = rv_report &&
             |Git changed:   { ls_conflict-git_sha_old } → { ls_conflict-git_sha_new }\n| &&
-            |System changed by { ls_conflict-sys_changed_by }| &&
-            | (after last pull by { ls_conflict-last_pulled_by })\n|.
+            |Local content differs from the baseline; editor unknown| &&
+            | (last pull by { ls_conflict-last_pulled_by })\n|.
 
         WHEN 'BRANCH_SWITCH'.
           rv_report = rv_report &&
@@ -246,7 +262,8 @@ CLASS zcl_abgagt_conflict_detector IMPLEMENTATION.
 
         WHEN 'LOCAL_EDIT'.
           rv_report = rv_report &&
-            |System modified after last pull by { ls_conflict-last_pulled_by }\n| &&
+            |Local content differs from the baseline; editor unknown| &&
+            | (last pull by { ls_conflict-last_pulled_by })\n| &&
             |Git content unchanged — pull would overwrite local edits\n|.
       ENDCASE.
 
@@ -265,22 +282,22 @@ CLASS zcl_abgagt_conflict_detector IMPLEMENTATION.
 
     TRY.
 
-        DATA(lv_key) = cl_abap_codepage=>convert_to( source   = 'abapgit-agent'
-                                               codepage = '4110' ).
-        cl_abap_hmac=>calculate_hmac_for_char(
-          EXPORTING
-            if_algorithm  = 'SHA1'
-            if_key        = lv_key
-            if_data       = iv_content
-          IMPORTING
-            ef_hmacstring = lv_hash ).
-        rv_sha = lv_hash.
-      CATCH cx_root.
-        " Fallback: simple length+content hash for environments without SHA1
-        rv_sha = |sha_{ strlen( iv_content ) }_{ iv_content }|.
-        IF strlen( rv_sha ) > 40.
-          rv_sha = rv_sha(40).
+        TEST-SEAM fingerprint.
+          DATA(lv_key) = cl_abap_codepage=>convert_to( source = 'abapgit-agent' ).
+          cl_abap_hmac=>calculate_hmac_for_char(
+            EXPORTING
+              if_algorithm  = 'SHA1'
+              if_key        = lv_key
+              if_data       = iv_content
+            IMPORTING
+              ef_hmacstring = lv_hash ).
+        END-TEST-SEAM.
+        IF NOT matches( val = lv_hash regex = '[0-9a-fA-F]{40}' ).
+          zcx_abapgit_exception=>raise( 'Invalid HMAC-SHA1 fingerprint result' ).
         ENDIF.
+        rv_sha = lv_hash.
+      CATCH cx_root INTO DATA(lx_hash).
+        zcx_abapgit_exception=>raise( |Cannot fingerprint source: { lx_hash->get_text( ) }| ).
     ENDTRY.
   ENDMETHOD.
 

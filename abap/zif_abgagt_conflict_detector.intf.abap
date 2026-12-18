@@ -46,7 +46,8 @@ INTERFACE zif_abgagt_conflict_detector PUBLIC.
   METHODS store_pull_metadata
     IMPORTING
       it_files  TYPE ty_file_entries
-      iv_branch TYPE string.
+      iv_branch TYPE string
+    RAISING zcx_abapgit_exception.
 
   "! Build a human-readable conflict report string
   "! @parameter it_conflicts | List of detected conflicts
@@ -57,7 +58,7 @@ INTERFACE zif_abgagt_conflict_detector PUBLIC.
     RETURNING
       VALUE(rv_report) TYPE string.
 
-  "! Calculate a stable SHA-1 fingerprint for file content
+  "! Calculate a stable HMAC-SHA1 fingerprint for file content
   "! Public so tests can compute expected SHAs without hard-coding strings.
   "! @parameter iv_content | File content to hash
   "! @parameter rv_sha | SHA-1 hex string
@@ -65,6 +66,7 @@ INTERFACE zif_abgagt_conflict_detector PUBLIC.
     IMPORTING
       iv_content TYPE string
     RETURNING
-      VALUE(rv_sha) TYPE string.
+      VALUE(rv_sha) TYPE string
+    RAISING zcx_abapgit_exception.
 
 ENDINTERFACE.

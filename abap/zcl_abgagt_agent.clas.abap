@@ -146,7 +146,8 @@ CLASS zcl_abgagt_agent DEFINITION PUBLIC FINAL CREATE PUBLIC.
         it_file_entries TYPE zif_abgagt_conflict_detector=>ty_file_entries OPTIONAL
         iv_branch       TYPE string OPTIONAL
       CHANGING
-        cs_result       TYPE zif_abgagt_agent=>ty_result.
+        cs_result       TYPE zif_abgagt_agent=>ty_result
+      RAISING zcx_abapgit_exception.
 
     METHODS get_local_xml_files
       RETURNING

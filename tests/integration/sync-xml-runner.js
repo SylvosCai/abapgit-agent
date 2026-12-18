@@ -76,7 +76,9 @@ function runPull(agentBin, cloneDir, withFiles, extraArgs = []) {
     const output = execSync(cmd, { cwd: cloneDir, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], timeout: 120000 });
     return { output, exitCode: 0 };
   } catch (err) {
-    return { output: (err.stdout || '') + (err.stderr || ''), exitCode: err.status || 1 };
+    const output = (err.stdout || '') + (err.stderr || '');
+    console.error(output.trim());
+    return { output, exitCode: err.status || 1 };
   }
 }
 
@@ -149,6 +151,10 @@ function restoreDtel(cloneDir, printInfo, printError) {
    <DD04V>
     <ROLLNAME>ZABGAGT_XO_DTEL</ROLLNAME>
     <DDLANGUAGE>E</DDLANGUAGE>
+    <HEADLEN>55</HEADLEN>
+    <SCRLEN1>10</SCRLEN1>
+    <SCRLEN2>20</SCRLEN2>
+    <SCRLEN3>40</SCRLEN3>
     <DDTEXT>XML-only DTEL ${ts}</DDTEXT>
     <REPTEXT>XML-only DTEL</REPTEXT>
     <SCRTEXT_S>XML DTEL</SCRTEXT_S>

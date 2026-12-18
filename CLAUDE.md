@@ -19,6 +19,12 @@ abapgit-agent guide --ai
 
 **Never pipe `abapgit-agent guide --ai` or `abapgit-agent ref` through `head`, `tail`, or any truncation command. Always read the full output.**
 
+### Recovery from agent-introduced syntax errors
+
+- Fix errors you introduced locally, verify supplied-source syntax where possible, and push the repair to the same feature branch; no extra approval is needed to publish your own syntax repair.
+- If the error prevents agent `pull` from loading, stop retries and send the maintainer the branch, affected object and verified repair. The maintainer will pull directly in abapGit; limit recovery to the affected bundle to preserve unrelated objects.
+- Do not use an automatic conflict override or metadata reset. Resume native checks after the maintainer confirms activation.
+
 ## Finding Your Way Around
 
 | Task | Start here |
