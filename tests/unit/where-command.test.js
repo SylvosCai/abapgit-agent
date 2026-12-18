@@ -200,8 +200,9 @@ describe('Where Command - CLI Output Format', () => {
   });
 });
 
- describe('Where Command - Supported types', () => {
+describe('Where Command - Supported types', () => {
   const whereCommand = require('../../src/commands/where');
+  const { entries } = require('../helpers/object-command-support');
   let logs;
   let errors;
   let context;
@@ -223,7 +224,8 @@ describe('Where Command - CLI Output Format', () => {
     process.exitCode = undefined;
   });
 
-  test.each(['BDEF', 'SRVD', 'DDLX', 'TABL', 'UNKNOWN'])('rejects %s before HTTP with valid JSON', async type => {
+  test.each([...entries.filter(entry => !entry.commands.includes('where')).map(entry => entry.type), 'UNKNOWN'])
+    ('rejects undocumented where support for %s before HTTP with valid JSON', async type => {
     await whereCommand.execute(['--objects', 'ZTEST', '--type', type, '--json'], context);
     const result = JSON.parse(logs.mock.calls[0][0]);
     expect(result.success).toBe(false);
@@ -232,10 +234,13 @@ describe('Where Command - CLI Output Format', () => {
     expect(result.error).toContain('CLAS, INTF, PROG');
     expect(logs).toHaveBeenCalledTimes(1);
     expect(context.loadConfig).not.toHaveBeenCalled();
+    expect(context.AbapHttp).not.toHaveBeenCalled();
+    expect(post).not.toHaveBeenCalled();
     expect(process.exitCode).toBe(1);
   });
 
-  test.each(['clas', 'intf', 'prog'])('preserves %s dispatch', async type => {
+  test.each(entries.filter(entry => entry.commands.includes('where')).map(entry => entry.type.toLowerCase()))
+    ('preserves documented where dispatch for %s', async type => {
     await whereCommand.execute(['--objects', 'ZTEST', '--type', type, '--json'], context);
     expect(post).toHaveBeenCalledWith('/sap/bc/z_abapgit_agent/where',
       expect.objectContaining({ type: type.toUpperCase() }), { csrfToken: 'token' });

@@ -9,6 +9,8 @@ parent: Reference
 
 All available CLI commands for abapGit Agent.
 
+See [Object Types and Command Support](reference/object-command-support.md) for supported commands by object type.
+
 > **Shortcut Alias:** Use `abgagt` as a shorter alternative to `abapgit-agent`:
 > ```bash
 > abgagt pull

@@ -148,6 +148,7 @@ npm run test:aunit       # ABAP unit tests
 | Installation | [docs/install.md](docs/install.md) |
 | Project Setup | [docs/project-setup.md](docs/project-setup.md) |
 | All Commands Overview | [docs/commands.md](docs/commands.md) |
+| Object Types and Command Support | [docs/reference/object-command-support.md](docs/reference/object-command-support.md) |
 | REST API Reference | [docs/api.md](docs/api.md) |
 
 ## Dependent Projects

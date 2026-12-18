@@ -938,6 +938,76 @@ describe('Pull Command - Safeguard Validation', () => {
   });
 });
 
+describe('Pull Command - Selective file support via execute', () => {
+  const { entries, representativeFile } = require('../helpers/object-command-support');
+  let log, error, post, context;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    require('fs').existsSync.mockReturnValue(true);
+    log = jest.spyOn(console, 'log').mockImplementation(() => {});
+    error = jest.spyOn(console, 'error').mockImplementation(() => {});
+    post = jest.fn().mockImplementation(url => Promise.resolve(url.endsWith('/status')
+      ? { transport_required: false }
+      : { success: true, activated_objects: [], failed_objects: [], log_messages: [] }));
+    context = {
+      loadConfig: jest.fn(() => ({})),
+      getSafeguards: jest.fn(() => ({ requireFilesForPull: false, disablePull: false })),
+      getConflictSettings: jest.fn(() => ({ mode: 'abort' })),
+      gitUtils: { getBranch: jest.fn(() => 'main'), getRemoteUrl: jest.fn(() => null) },
+      getTransport: jest.fn(() => null),
+      AbapHttp: jest.fn(() => ({ fetchCsrfToken: jest.fn().mockResolvedValue('token'), post }))
+    };
+  });
+
+  afterEach(() => { log.mockRestore(); error.mockRestore(); process.exitCode = undefined; });
+
+  test.each([
+    ...entries.map(({ type }) => representativeFile(type)),
+    'src/zservice.srvd.assrvd', 'src/zfoo.enho.xml', 'src/zobject.zzzz.xml'
+  ])('accepts selector %s unchanged without certifying abapGit activation', async file => {
+    await require('../../src/commands/pull').execute([
+      '--url', 'https://example.com/repo.git', '--files', file, '--json'
+    ], context);
+    expect(post).toHaveBeenCalledWith('/sap/bc/z_abapgit_agent/pull',
+      expect.objectContaining({ url: 'https://example.com/repo.git', branch: 'main', files: [file] }),
+      { csrfToken: 'token' });
+    expect(JSON.parse(log.mock.calls[0][0]).success).toBe(true);
+  });
+
+  test.each([false, true])('applies optional unsupported-type filtering when enabled=%s', async enabled => {
+    const config = require('../../src/config');
+    const patterns = jest.spyOn(config, 'getExcludePatterns').mockReturnValue([]);
+    const flag = jest.spyOn(config, 'getUnsupportedTypesFlag').mockReturnValue(enabled);
+    const classify = jest.spyOn(config, 'isUnsupportedType');
+    try {
+      const files = ['CLAS', 'SRVB', 'DEVC'].map(representativeFile);
+      await require('../../src/commands/pull').execute([
+        '--url', 'https://example.com/repo.git', '--files', files.join(','), '--json'
+      ], context);
+      expect(post).toHaveBeenCalledWith('/sap/bc/z_abapgit_agent/pull',
+        expect.objectContaining({ files: enabled ? [files[0], files[2]] : files }),
+        { csrfToken: 'token' });
+      if (enabled) expect(classify).toHaveBeenCalledWith(files[1]);
+      else expect(classify).not.toHaveBeenCalled();
+    } finally {
+      patterns.mockRestore(); flag.mockRestore(); classify.mockRestore();
+    }
+  });
+
+  test.each(['src/zrap.bdef.xml', 'src/zservice.srvd.xml', 'src/zrap.ddlx.xml',
+    'src/wrong.bdef.asddlxs', 'src/zrap.asbdef', 'src/.abapgit.xml', 'src/readme.txt'])
+    ('rejects unsafe or unrecognized selector %s before HTTP', async file => {
+      await expect(require('../../src/commands/pull').execute([
+        '--url', 'https://example.com/repo.git', '--files', `src/zclass.clas.abap,${file}`, '--json'
+      ], context)).rejects.toThrow('process.exit(1)');
+      expect(error.mock.calls.flat().join('\n')).toContain(file);
+      expect(context.AbapHttp).not.toHaveBeenCalled();
+      expect(post).not.toHaveBeenCalled();
+      expect(require('../../src/utils/transport-selector').selectTransport).not.toHaveBeenCalled();
+    });
+});
+
 describe('Pull Command - Transport Required Detection', () => {
   let consoleOutput = [];
   const originalConsoleLog = console.log;

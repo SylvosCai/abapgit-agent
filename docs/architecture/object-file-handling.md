@@ -10,7 +10,7 @@ nav_order: 2
 
 How repository files become SAP object identities, and why pull, drop and source checks handle the same files differently. This is the shared architecture for ordinary ABAP, DDIC, CDS and RAP objects—not a separate RAP framework.
 
-For user-facing formats and capability limits, see the [command support matrix](../commands.md#rap-source-support) and individual command documentation.
+For user-facing formats and capability limits, see the [object-type/command matrix](../reference/object-command-support.md), [RAP support details](../commands.md#rap-source-support) and individual command documentation.
 
 ## File, object and command are different boundaries
 

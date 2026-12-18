@@ -927,6 +927,24 @@ describe('Syntax Command - File Type Detection via execute()', () => {
     expect(sentObj.name || sentObj.NAME).toBe('ZMY_PROGRAM');
   });
 
+  test.each([
+    ['src/zview.ddls.asddls', 'DDLS', 'ZVIEW'],
+    ['src/zrole.dcls.asdcls', 'DCLS', 'ZROLE'],
+    ['src/zhook.enho.cc77b069.abap', 'ENHO', 'ZHOOK']
+  ])('routes %s through execute with unchanged supplied source', async (file, type, name) => {
+    const source = 'supplied source\nwith a trailing newline\n';
+    fs.readFileSync.mockReturnValue(source);
+    const post = jest.fn().mockResolvedValue({ SUCCESS: true, RESULTS: [] });
+    const context = {
+      loadConfig: jest.fn(() => ({})),
+      AbapHttp: jest.fn(() => ({ fetchCsrfToken: jest.fn().mockResolvedValue('token'), post }))
+    };
+    await syntaxCommand.execute(['--files', file, '--json'], context);
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(post).toHaveBeenCalledWith('/sap/bc/z_abapgit_agent/syntax',
+      expect.objectContaining({ objects: [{ type, name, source }] }), { csrfToken: 'token' });
+  });
+
   test('reads FIXPT from XML metadata for INTF when XML exists', async () => {
     fs.existsSync = jest.fn((p) => {
       if (p.endsWith('.intf.xml')) return true;

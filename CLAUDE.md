@@ -46,46 +46,7 @@ npm run test:aunit                # ABAP unit tests only
 
 See [docs/integration-tests.md](docs/integration-tests.md) for the full integration test guide.
 
-## Release Tooling (Repository Developers Only)
-
-`npm run release -- --patch` (or `--minor` / `--major`) generates release notes,
-asks for confirmation, then updates the version, commits, tags and pushes the
-release. This is repository maintenance, not an `abapgit-agent` CLI command.
-
-Release notes default to the external Pi CLI:
-
-```text
-pi --print --no-tools --no-session --no-context-files
-```
-
-Install/authenticate Pi separately using a permitted model/provider. Pi's runtime
-requirements apply to the developer's Pi installation, not this package's Node
-engine range. No override is needed to use the default.
-
-To select a different command or Pi model for one invocation:
-
-```bash
-ABGAGT_RELEASE_NOTES_AI_COMMAND='pi --print --no-tools --no-session --no-context-files --model provider/model' \
-  npm run release -- --patch
-```
-
-Replace `provider/model` with an available Pi model. For a persistent developer
-setting, export `ABGAGT_RELEASE_NOTES_AI_COMMAND` in your shell profile (for example
-`~/.zshrc`) or set it in the release job's environment. Unset/blank values use Pi.
-The script does not load `.env` or read `.abapGitAgent` for this setting.
-
-The override is a **trusted shell command**. Another AI CLI must accept the prompt
-on stdin and return only release-note Markdown on stdout; diagnostics belong on
-stderr. Commit subjects/bodies and `--hint` are sent to that CLI's configured
-provider, so use a provider permitted for the repository's content. The script
-keeps its two-minute timeout and plain-text fallback on command failure; it never
-automatically invokes Claude. Review the generated draft before confirming.
-
-**`--dry-run` still invokes the AI and temporarily writes/deletes
-`.release-notes-draft.md`**; it skips version changes, commits, tags and publishing.
-`--hint "text"` adds release-note guidance to the prompt. Do not run the release
-script merely to test this integration: use `tests/unit/release-script.test.js`,
-which mocks the AI, filesystem and release subprocesses.
+Releases are manual maintainer work: agents must not run release/unrelease scripts (including dry runs), bump release versions, create/push release tags or publish packages.
 
 ## Docs Development (Jekyll)
 
@@ -100,72 +61,31 @@ bundle exec jekyll serve --livereload --host localhost
 
 ## Adding a New Command
 
-When creating a new CLI command, complete **all** of the following:
+Complete these stages in order. Do not implement a new command until the maintainer has reviewed and explicitly approved its spec.
 
-### 1. Implement `src/commands/<name>.js`
+### 1. Write and approve the spec
 
-- Export `{ name, description, requiresAbapConfig, execute(args, context) }`
-- First thing in `execute`: check `--help` / `-h` **before any validation**
+- Before drafting `docs/<category>/<name>-command.md`, read a comparable command doc in the same category in full and use its structure and Jekyll front matter as the template. For Explore commands with filters and JSON output, start with `docs/explore/dump-command.md`. The `parent:` must match the category page's title exactly.
+- Use `# <name> Command Requirements` and the established section order: Overview, Command, Prerequisite, Parameters, Tasks, Output, Response Structure, Error Handling, Examples, Implementation. Write a command reference, not a feature proposal or project plan.
+- Keep prose short and user-focused. Use fenced usage examples, parameter/error tables, a numbered execution flow and both human-readable and valid JSON output examples where applicable. Keep backend design and acceptance checks under Implementation; label illustrative output and unverified APIs honestly.
+- Define scope, options, CLI/backend contracts, output, errors and acceptance criteria. Mark the command as proposed and note whether its behavior depends on ABAP object type.
+- Before submitting the spec for maintainer review, compare its style and headings with the template and check example/parameter/response consistency, JSON and front matter. Resolve review feedback before implementation.
 
-```js
-if (args.includes('--help') || args.includes('-h')) {
-  console.log(`
-Usage:
-  abapgit-agent <name> [options]
-...
-`);
-  return;
-}
-```
+### 2. Implement the approved command
 
-### 2. Register in `src/commands/index.js`
+- Reuse existing command patterns, helpers and APIs. Implement the CLI and any necessary backend changes together against the approved contracts; do not add backend classes merely because the command calls SAP.
+- Add `src/commands/<name>.js`, exporting `{ name, description, requiresAbapConfig, execute(args, context) }`, and register it in `src/commands/index.js`. Handle `--help` / `-h` before validation or system access.
+- Where new backend handlers are needed, follow `docs/architecture/`, include their `.clas.abap` and `.clas.xml` files, and register them in `abap/zcl_abgagt_cmd_factory.clas.abap` and `abap/zcl_abgagt_rest_handler.clas.abap` as appropriate.
+- Add `tests/unit/<name>-command.test.js` using existing command tests as the pattern, plus backend tests and fixtures where needed. Cover the spec's meaningful behavior and failure cases.
 
-Add an entry to the command map.
+### 3. Verify against the spec
 
-### 3. Write a unit test `tests/unit/<name>-command.test.js`
+- Run affected unit suites and check help, validation, output and errors against the acceptance criteria.
+- For object-type-dependent commands, follow `tests/unit/object-command-support.test.js`, `tests/helpers/object-command-support.js` and existing command suites. Test shared behavior and meaningful boundaries, not every type × command cell; run the matrix and affected suites.
+- Use `docs/integration-tests.md` for authorized runtime checks. Distinguish mocked results from native SAP verification and report unmet criteria or checks that could not be run; do not claim unsupported verification.
 
-One test file per command. See existing tests for the pattern.
+### 4. Finalize documentation
 
-### 4. Create the command spec `docs/<category>/<name>-command.md`
-
-Copy the structure from an existing command doc in the same category.
-
-Categories and their Jekyll `parent:` value:
-
-| Category | Folder | `parent:` |
-|---|---|---|
-| Development | `docs/development/` | `Development Commands` |
-| Explore | `docs/explore/` | `Explore Commands` |
-| Setup | `docs/setup/` | `Setup Commands` |
-| Utility | `docs/utility/` | `Utility Commands` |
-
-The site uses **Just the Docs** (Jekyll). Navigation is driven entirely by front matter — no sidebar config file. Every doc needs:
-
-```yaml
----
-layout: default
-title: My Command
-nav_order: <N>        # position within the parent section
-parent: Setup Commands  # must match the parent page's title exactly
----
-```
-
-`parent:` must exactly match the `title:` of the intended parent page. Command docs use the category parent above. Non-command reference docs (e.g. `docs/commands.md`, `docs/api.md`, `docs/project-config.md`) use `parent: Reference`.
-
-### 5. Add to `docs/commands.md`
-
-Add a row to the commands overview table.
-
-### 6. Add to `README.md`
-
-Add a line under the relevant CLI section.
-
-### 7. Add to ABAP backend (if needed)
-
-If the command calls the ABAP system, add:
-- `abap/zcl_abgagt_resource_<name>.clas.abap` + `.clas.xml`
-- `abap/zcl_abgagt_command_<name>.clas.abap` + `.clas.xml`
-- Register in `abap/zcl_abgagt_cmd_factory.clas.abap`
-- Register in `abap/zcl_abgagt_rest_handler.clas.abap`
-
-See [docs/architecture/](docs/architecture/) for the layered architecture overview.
+- Reconcile the spec with implemented and verified behavior; remove its proposed status only once implemented, and state remaining verification limits.
+- Add the command to `docs/commands.md`. For object-type-dependent commands, update `docs/reference/object-command-support.md`, the single support matrix, and rerun its checks after editing it.
+- Update `README.md` only when the command changes the quick start or a highlighted workflow; do not duplicate the full command list there.

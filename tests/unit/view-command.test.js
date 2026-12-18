@@ -1062,7 +1062,7 @@ describe('View Command - countEnhoLines()', () => {
   });
 });
 
-describe('View Command - RAP result contract', () => {
+describe('View Command - Type dispatch and RAP result contract', () => {
   let log, error;
   beforeEach(() => {
     log = jest.spyOn(console, 'log').mockImplementation(() => {});
@@ -1085,6 +1085,20 @@ describe('View Command - RAP result contract', () => {
     expect(JSON.parse(log.mock.calls[0][0])).toEqual(result);
     expect(ctx.post.mock.calls[0][1]).toEqual({ objects: ['ZRAP_VIEW'] });
   });
+
+  test.each(['BDEF', 'CLAS', 'DCLS', 'DDLS', 'DDLX', 'DOMA', 'DTEL', 'ENHO', 'FUGR',
+    'INTF', 'MSAG', 'PINF', 'PROG', 'SRVD', 'STOB', 'STRU', 'SUSO', 'TABL', 'TTYP'])
+    ('forwards explicit %s type to the backend', async type => {
+      const result = { SUCCESS: true, OBJECTS: [{ NAME: 'ZVIEW', TYPE: type }] };
+      const ctx = context(result);
+      await require('../../src/commands/view').execute([
+        '--objects', 'ZVIEW', '--type', type.toLowerCase(), '--json'
+      ], ctx);
+      expect(ctx.post).toHaveBeenCalledWith('/sap/bc/z_abapgit_agent/view',
+        { objects: ['ZVIEW'], type }, { csrfToken: 'token' });
+      expect(JSON.parse(log.mock.calls[0][0])).toEqual(result);
+      expect(process.exitCode).not.toBe(1);
+    });
 
   test('preserves native failure identity and diagnostics in JSON with exit 1', async () => {
     const result = { SUCCESS: false, ERROR: 'Could not read object', OBJECTS: [

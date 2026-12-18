@@ -924,6 +924,53 @@ describe('Inspect Command - JUnit Output', () => {
 
 });
 
+describe('Inspect Command - Object support boundaries', () => {
+  let log, error, post, context;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    log = jest.spyOn(console, 'log').mockImplementation(() => {});
+    error = jest.spyOn(console, 'error').mockImplementation(() => {});
+    post = jest.fn().mockResolvedValue([]);
+    context = {
+      loadConfig: jest.fn(() => ({})),
+      getInspectConfig: jest.fn(() => ({ variant: null, exclude: [], suppress: [] })),
+      AbapHttp: jest.fn(() => ({ fetchCsrfToken: jest.fn().mockResolvedValue('token'), post }))
+    };
+  });
+
+  afterEach(() => { log.mockRestore(); error.mockRestore(); process.exitCode = undefined; });
+
+  test.each(['pinf', 'suso', 'msag', 'doma', 'dtel', 'ttyp', 'tabl'])
+    ('skips %s XML in a mixed batch, including uppercase paths', async type => {
+      await require('../../src/commands/inspect').execute([
+        '--files', `src/zobject.${type}.xml,SRC/ZOTHER.${type.toUpperCase()}.XML,src/zkept.clas.abap`, '--json'
+      ], context);
+      expect(post).toHaveBeenCalledTimes(1);
+      expect(post).toHaveBeenCalledWith('/sap/bc/z_abapgit_agent/inspect',
+        expect.objectContaining({ files: ['ZKEPT.CLAS.ABAP'] }), { csrfToken: 'token' });
+      expect(JSON.parse(log.mock.calls[0][0])).toEqual([]);
+    });
+
+  test('all XML-only inputs produce no inspection request', async () => {
+    await require('../../src/commands/inspect').execute([
+      '--files', 'src/ztable.tabl.xml,src/ztype.dtel.xml', '--json'
+    ], context);
+    expect(post).not.toHaveBeenCalled();
+    expect(JSON.parse(log.mock.calls[0][0])).toEqual([]);
+    // Current behavior still obtains a CSRF token; this is not a no-network guarantee.
+  });
+
+  test('forwards RAP identities without claiming native SCI coverage', async () => {
+    await require('../../src/commands/inspect').execute([
+      '--files', 'src/zrap.bdef.asbdef,src/zservice.srvd.srvdsrv,src/zrap.ddlx.asddlxs', '--json'
+    ], context);
+    expect(post).toHaveBeenCalledWith('/sap/bc/z_abapgit_agent/inspect',
+      expect.objectContaining({ files: ['ZRAP.BDEF.ASBDEF', 'ZSERVICE.SRVD.SRVDSRV', 'ZRAP.DDLX.ASDDLXS'] }),
+      { csrfToken: 'token' });
+  });
+});
+
 describe('Chunking', () => {
   let consoleOutput;
   const originalConsoleLog = console.log;

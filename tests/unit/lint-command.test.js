@@ -208,6 +208,12 @@ describe('lint command — filterAbapFiles patterns', () => {
     return writtenConfig.global.files;
   }
 
+  test.each(require('../helpers/object-command-support').entries)
+    ('matches documented lint support for $type', ({ type, commands }) => {
+      const file = require('../helpers/object-command-support').representativeFile(type);
+      expect(lintedFiles(file).includes(`/${file}`)).toBe(commands.includes('lint'));
+    });
+
   test('accepts .clas.abap files', () => {
     const files = lintedFiles('src/zcl_foo.clas.abap');
     expect(files).toContain('/src/zcl_foo.clas.abap');

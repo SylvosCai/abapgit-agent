@@ -112,6 +112,9 @@ describe('Drop Command - missing --files', () => {
     await expect(dropCommand.execute(['--files', 'abap/zabgagt_drp_dtel.dtel.xml'], mockContext))
       .rejects.toThrow('process.exit(1)');
     expect(consoleOutput.join('\n')).toMatch(/does not support DTEL/);
+    expect(mockContext.loadConfig).not.toHaveBeenCalled();
+    expect(mockContext.AbapHttp).not.toHaveBeenCalled();
+    expect(mockContext.getTransport).not.toHaveBeenCalled();
   });
 });
 
@@ -247,6 +250,8 @@ describe('Drop Command - success response', () => {
     };
 
     await dropCommand.execute(['--files', 'abap/zfoo_enh.enho.xml'], mockContext);
+    expect(mockContext.AbapHttp.mock.results[0].value.post).toHaveBeenCalledWith(
+      '/sap/bc/z_abapgit_agent/drop', { file: 'abap/zfoo_enh.enho.xml' }, { csrfToken: 'token123' });
     expect(consoleOutput.join('\n')).toMatch(/✅/);
   });
 
@@ -271,6 +276,8 @@ describe('Drop Command - success response', () => {
     };
 
     await dropCommand.execute(['--files', 'abap/zfoo_enh.enho.d639f45c.abap'], mockContext);
+    expect(mockContext.AbapHttp.mock.results[0].value.post).toHaveBeenCalledWith(
+      '/sap/bc/z_abapgit_agent/drop', { file: 'abap/zfoo_enh.enho.d639f45c.abap' }, { csrfToken: 'token123' });
     expect(consoleOutput.join('\n')).toMatch(/✅/);
   });
 
@@ -295,6 +302,8 @@ describe('Drop Command - success response', () => {
     };
 
     await dropCommand.execute(['--files', 'abap/zc_my_role.dcls.asdcls'], mockContext);
+    expect(mockContext.AbapHttp.mock.results[0].value.post).toHaveBeenCalledWith(
+      '/sap/bc/z_abapgit_agent/drop', { file: 'abap/zc_my_role.dcls.asdcls' }, { csrfToken: 'token123' });
     expect(consoleOutput.join('\n')).toMatch(/✅/);
   });
 

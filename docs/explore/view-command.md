@@ -703,6 +703,9 @@ The `FILE` field (when present) signals that the section comes from a separate g
 | `SRVD` | Service Definition | Active native service exposure source |
 | `DDLX` | Metadata Extension | Active native CDS annotations |
 | `SUSO` | Authorization Object | Authorization object (SU21) — fields, object class, and allowed activities |
+| `PINF` | Package Interface | Package interface definition |
+
+See the [object-type/command matrix](../reference/object-command-support.md) for support across commands.
 
 ---
 
