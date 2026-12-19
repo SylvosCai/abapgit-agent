@@ -121,6 +121,51 @@ function failure(args, error) {
   process.exitCode = 1;
 }
 
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+
+function characterWidth(character) {
+  if (/^[\p{Mark}\p{Cf}\x00-\x1f]+$/u.test(character)) return 0;
+  if (/\p{Emoji_Presentation}|\uFE0F|\u20E3/u.test(character)) return 2;
+  const code = character.codePointAt(0);
+  // shortcut: ambiguous-width characters use one column; revisit for CJK terminal configurations.
+  return code >= 0x1100 && (code <= 0x115f || code === 0x2329 || code === 0x232a ||
+    code >= 0x2e80 && code <= 0xa4cf && code !== 0x303f || code >= 0xa960 && code <= 0xa97c ||
+    code >= 0xac00 && code <= 0xd7a3 || code >= 0xf900 && code <= 0xfaff ||
+    code >= 0xfe10 && code <= 0xfe19 || code >= 0xfe30 && code <= 0xfe6f ||
+    code >= 0xff01 && code <= 0xff60 || code >= 0xffe0 && code <= 0xffe6 ||
+    code >= 0x1b000 && code <= 0x1b2ff || code >= 0x1f200 && code <= 0x1f251 ||
+    code >= 0x20000 && code <= 0x3fffd) ? 2 : 1;
+}
+
+function messageOutput(message, columns) {
+  const icons = { S: '✅', I: 'ℹ️', W: '⚠️', E: '❌', A: '🛑', X: '💥' };
+  const icon = Object.hasOwn(icons, message.MESSAGE_TYPE) ? icons[message.MESSAGE_TYPE] : '❔';
+  const prefix = `    ${message.MESSAGE_NUMBER} ${icon} [${message.MESSAGE_TYPE}] `;
+  const prefixWidth = [...graphemes.segment(prefix)].reduce((sum, part) => sum + characterWidth(part.segment), 0);
+  if (!Number.isInteger(columns) || columns < prefixWidth + 2) return prefix + message.TEXT;
+  const available = columns - prefixWidth;
+  const lines = [];
+  for (const line of message.TEXT.split(/\r\n|\r|\n/)) {
+    const parts = [...graphemes.segment(line)].map(part => part.segment);
+    let start = 0;
+    do {
+      let end = start, used = 0, boundary = start;
+      while (end < parts.length) {
+        const size = parts[end] === '\t' ? 8 - (prefixWidth + used) % 8 : characterWidth(parts[end]);
+        if (used + size > available) break;
+        used += size;
+        if (/^[\s/]$/u.test(parts[end])) boundary = end + 1;
+        end++;
+      }
+      if (end < parts.length && boundary > start) end = boundary;
+      if (end === start && end < parts.length) end++;
+      lines.push(parts.slice(start, end).join(''));
+      start = end;
+    } while (start < parts.length);
+  }
+  return prefix + lines.join('\n' + ' '.repeat(prefixWidth));
+}
+
 function render(result, format, timezone) {
   console.log(`\n  Application Logs (${result.RETURNED} of ${result.TOTAL} returned) [${timezone}]\n`);
   if (!result.MESSAGES_INCLUDED && result.TOTAL) console.log('  Log Number            Date        Time      Object   Subobject  User');
@@ -131,7 +176,8 @@ function render(result, format, timezone) {
     if (result.MESSAGES_INCLUDED) {
       console.log(`  Log ${log.LOG_NUMBER} — ${log.OBJECT} / ${log.SUBOBJECT} — ${log.USER}`);
       console.log(`  ${date} ${time}`);
-      for (const message of log.MESSAGES) console.log(`    ${message.MESSAGE_NUMBER} [${message.MESSAGE_TYPE}] ${message.TEXT}`);
+      const columns = process.stdout.isTTY ? process.stdout.columns : undefined;
+      for (const message of log.MESSAGES) console.log(messageOutput(message, columns));
     } else console.log(`  ${log.LOG_NUMBER.padEnd(20)}  ${date}  ${time}  ${log.OBJECT}  ${log.SUBOBJECT}  ${log.USER}`);
   }
   if (!result.TOTAL) console.log('  No application logs found for the given filters.');

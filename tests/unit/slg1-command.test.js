@@ -3,10 +3,15 @@ const fs = require('fs');
 const path = require('path');
 
 describe('slg1 command', () => {
-  let context, post, logs, errors, result;
+  let context, post, logs, errors, result, terminalProperties;
+  const setTerminal = (columns, isTTY = true) => {
+    Object.defineProperty(process.stdout, 'columns', { configurable: true, value: columns });
+    Object.defineProperty(process.stdout, 'isTTY', { configurable: true, value: isTTY });
+  };
   beforeEach(() => {
     jest.useFakeTimers().setSystemTime(new Date('2026-01-15T12:00:00Z'));
     process.exitCode = 0;
+    terminalProperties = Object.fromEntries(['columns', 'isTTY'].map(key => [key, Object.getOwnPropertyDescriptor(process.stdout, key)]));
     logs = jest.spyOn(console, 'log').mockImplementation(() => {});
     errors = jest.spyOn(console, 'error').mockImplementation(() => {});
     result = { SUCCESS: true, COMMAND: 'SLG1', TOTAL: 0, RETURNED: 0, REMAINING: 0,
@@ -20,6 +25,10 @@ describe('slg1 command', () => {
     process.exitCode = 0;
     jest.useRealTimers();
     jest.restoreAllMocks();
+    for (const [key, descriptor] of Object.entries(terminalProperties)) {
+      if (descriptor) Object.defineProperty(process.stdout, key, descriptor);
+      else delete process.stdout[key];
+    }
   });
   const request = () => post.mock.calls[0][1];
 
@@ -127,6 +136,68 @@ describe('slg1 command', () => {
     expect(output.indexOf('000003')).toBeLessThan(output.indexOf('000005'));
     expect(output).toContain('Remaining logs: 249');
     expect(output).toContain('--offset 1');
+  });
+  const messageResult = text => Object.assign(result, { TOTAL: 1, RETURNED: 1, MESSAGES_INCLUDED: true, MESSAGE_COUNT: 1,
+    LOGS: [{ LOG_NUMBER: '00001', OBJECT: 'APP_LOG', SUBOBJECT: 'PROCESS', USER: 'DEMO_USER',
+      UTC_TIMESTAMP: '20260115080000', MESSAGES: [{ MESSAGE_NUMBER: '000001', MESSAGE_TYPE: 'I', TEXT: text }] }] });
+  const messageLine = () => logs.mock.calls.map(c => c[0]).find(line => line.startsWith('    000001'));
+  test.each([['S', '✅'], ['I', 'ℹ️'], ['W', '⚠️'], ['E', '❌'], ['A', '🛑'], ['X', '💥'], ['?', '❔']])(
+    'human output shows %s severity with %s and retains the SAP type', async (type, icon) => {
+      messageResult('Message text').LOGS[0].MESSAGES[0].MESSAGE_TYPE = type;
+      await command.execute(['--messages', '--timezone', 'UTC'], context);
+      expect(messageLine()).toBe(`    000001 ${icon} [${type}] Message text`);
+      logs.mockClear();
+      await command.execute(['--messages', '--json', '--timezone', 'UTC'], context);
+      expect(logs).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(logs.mock.calls[0][0])).toEqual(result);
+      expect(logs.mock.calls[0][0]).not.toContain(icon);
+    });
+  test('wide terminal uses more than 80 columns without premature wrapping', async () => {
+    setTerminal(180); const text = '/documents/' + 'working-papers/'.repeat(8);
+    messageResult(text);
+    await command.execute(['--messages', '--timezone', 'UTC'], context);
+    expect(messageLine()).toBe('    000001 ℹ️ [I] ' + text);
+    expect(messageLine().length).toBeGreaterThan(80);
+  });
+  test('60-column path layout matches the spec and preserves all path characters', async () => {
+    setTerminal(60);
+    const text = 'Path[0]: /documents/projects/annual-review/working-papers/attachments/request-details.xml';
+    messageResult(text);
+    await command.execute(['--messages', '--timezone', 'UTC'], context);
+    const output = messageLine();
+    expect(output).toBe('    000001 ℹ️ [I] Path[0]: /documents/projects/\n' +
+      '                  annual-review/working-papers/attachments/\n' +
+      '                  request-details.xml');
+    expect(output.split('\n').every(line => line.length <= 60)).toBe(true);
+    expect(output.slice(18).replace(/\n {18}/g, '')).toBe(text);
+  });
+  test('wrapping preserves Unicode graphemes, combining marks and emoji width', async () => {
+    setTerminal(24);
+    const text = '界界界e\u0301👩‍💻🇩🇪✅界';
+    messageResult(text);
+    await command.execute(['--messages', '--timezone', 'UTC'], context);
+    expect(messageLine()).toBe('    000001 ℹ️ [I] 界界界\n                  e\u0301👩‍💻🇩🇪\n                  ✅界');
+  });
+  test('stored line breaks, blank lines and spaces survive aligned text output', async () => {
+    setTerminal(80); messageResult('first\n\n  indented\n');
+    await command.execute(['--messages', '--timezone', 'UTC'], context);
+    expect(messageLine()).toBe('    000001 ℹ️ [I] first\n                  \n                    indented\n                  ');
+  });
+  test('unbroken long text wraps without truncation', async () => {
+    setTerminal(24); const text = 'abcdefghijklmno'; messageResult(text);
+    await command.execute(['--messages', '--timezone', 'UTC'], context);
+    expect(messageLine()).toBe('    000001 ℹ️ [I] abcdef\n                  ghijkl\n                  mno');
+  });
+  test.each([[40, false], [undefined, true], [10, true]])('redirected, unknown or unusable width %s/%s does not hard-wrap', async (width, isTTY) => {
+    setTerminal(width, isTTY); const text = 'a'.repeat(100) + '\nsecond'; messageResult(text);
+    await command.execute(['--messages', '--timezone', 'UTC'], context);
+    expect(messageLine()).toBe('    000001 ℹ️ [I] ' + text);
+  });
+  test('JSON text is unaffected by a narrow terminal', async () => {
+    setTerminal(24); messageResult('a'.repeat(100) + '\nsecond');
+    await command.execute(['--messages', '--json', '--timezone', 'UTC'], context);
+    expect(logs).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(logs.mock.calls[0][0])).toEqual(result);
   });
   test('headers-only output shows timestamps and makes optional messages explicit', async () => {
     Object.assign(result, { TOTAL: 1, RETURNED: 1, LOGS: [{ LOG_NUMBER: '00001', OBJECT: 'APP_LOG',

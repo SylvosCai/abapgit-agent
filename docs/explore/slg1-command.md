@@ -22,30 +22,11 @@ This command reads logs, not ABAP repository object types, so the object-command
 ## Command
 
 ```bash
-# Search recent log headers (default: last 7 calendar days, limit 100)
-abapgit-agent slg1 --object APP_LOG --subobject PROCESS
-
-# Include complete messages
-abapgit-agent slg1 --object APP_LOG --subobject PROCESS --messages
-
-# Filter by user and date in UTC
-abapgit-agent slg1 --user DEMO_USER --date 20260115 --timezone UTC
-
-# Filter by date/time range
-abapgit-agent slg1 --object APP_LOG --date 2026-01-01..2026-01-15 --time 08:00..18:00
-
-# Read a specific persisted log
-abapgit-agent slg1 --log-number 00000000000000000001 --messages
-
-# Page through logs
-abapgit-agent slg1 --object APP_LOG --messages --offset 100 --limit 100
-
-# Output as JSON
-abapgit-agent slg1 --object APP_LOG --messages --json
-
-# Help without configuration or a SAP connection
-abapgit-agent slg1 --help
+abapgit-agent slg1 [options]
 ```
+
+See [Parameters](#parameters) for supported options and defaults, and
+[Examples](#examples) for common workflows.
 
 ## Prerequisite
 
@@ -150,17 +131,64 @@ Group messages beneath their log number and preserve persisted message order. Pr
 
 ### Messages (`--messages`)
 
+Messages show both an emoji severity indicator and the original SAP type in
+brackets. The message number remains visible so persisted ordering is easy to follow.
+
+| SAP message type | Indicator | Meaning |
+|------------------|-----------|---------|
+| `I` | ℹ️ | Information |
+| `S` | ✅ | Success |
+| `W` | ⚠️ | Warning |
+| `E` | ❌ | Error |
+| `A` | 🛑 | Abort |
+| `X` | 💥 | Fatal |
+
+Unrecognized types use ❔ alongside their literal `[type]`. JSON output keeps
+`MESSAGE_TYPE` and all original message fields unchanged; it does not add emoji.
+
 ```text
   Application Logs (1 of 1 returned) [UTC]
 
   Log 00000000000000000001 — APP_LOG / PROCESS — DEMO_USER
   2026-01-15 08:00:00
-    000001 [I] Processing started
-    000002 [I] Processing completed
+    000001 ℹ️ [I] Processing started
+    000002 ✅ [S] Processing completed
 
   Messages returned: 2
   Remaining logs: 0
 ```
+
+### Terminal Width
+
+Message text uses the terminal's available columns after the short message-number
+and severity prefix. There is no fixed 80-column text area or truncated message
+column. Wrapping accounts for the display width of emoji and Unicode characters.
+
+On a terminal, long lines wrap at the detected screen width, preferring word or
+path-separator boundaries when possible. Continuation lines align with the start
+of the message text. Existing line breaks and blank lines in
+the stored text remain visible; long paths wrap without dropping characters. When
+terminal width is unavailable, too narrow for the prefix and a character, or output
+is redirected, no width-based line breaks are inserted. JSON output is unaffected.
+Ambiguous-width Unicode characters are treated as one column.
+
+For example, a wide terminal keeps this message on one line:
+
+```text
+    000003 ℹ️ [I] Path[0]: /documents/projects/annual-review/working-papers/attachments/request-details.xml
+```
+
+A 60-column terminal wraps the same text with aligned continuation lines:
+
+```text
+    000003 ℹ️ [I] Path[0]: /documents/projects/
+                  annual-review/working-papers/attachments/
+                  request-details.xml
+```
+
+Messages remain separate records in their original log and order. Short stored
+messages are not joined or padded to fill the screen, and separate `Path[offset]`
+messages are not combined automatically.
 
 ### Pagination
 
@@ -217,7 +245,7 @@ Group messages beneath their log number and preserve persisted message order. Pr
         {
           "LOG_NUMBER": "00000000000000000001",
           "MESSAGE_NUMBER": "000002",
-          "MESSAGE_TYPE": "I",
+          "MESSAGE_TYPE": "S",
           "MESSAGE_ID": "DEMO",
           "MESSAGE_NO": "002",
           "MESSAGE_V1": "",
@@ -337,9 +365,15 @@ Exit status remains `1`; diagnostics stay on stderr.
 
 ---
 
-## Example
+## Examples
 
 ```bash
+# Search recent log headers (default: last 7 calendar days, limit 100)
+abapgit-agent slg1 --object APP_LOG --subobject PROCESS
+
+# Include complete messages
+abapgit-agent slg1 --object APP_LOG --subobject PROCESS --messages
+
 # Retrieve messages from a closed time interval
 abapgit-agent slg1 \
   --object APP_LOG --subobject PROCESS --user DEMO_USER \
@@ -352,6 +386,10 @@ abapgit-agent slg1 \
   --date 20260115 --time 08:00:00..09:00:00 --timezone UTC \
   --messages --offset 100 --limit 100 --json
 
+# Search a date/time range
+abapgit-agent slg1 --object APP_LOG --date 2026-01-01..2026-01-15 \
+  --time 08:00..18:00 --timezone UTC
+
 # Read an exact log, preserving leading zeros
 abapgit-agent slg1 --log-number 00000000000000000001 --messages --json
 
@@ -361,4 +399,7 @@ abapgit-agent slg1 --object APP_LOG --date YESTERDAY --time 08:00..18:00
 
 # Export a page of messages
 abapgit-agent slg1 --object APP_LOG --date 20260115 --messages --json > logs.json
+
+# Help without configuration or a SAP connection
+abapgit-agent slg1 --help
 ```
