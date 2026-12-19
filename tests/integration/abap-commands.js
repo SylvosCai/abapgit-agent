@@ -19,6 +19,7 @@
  *                          locals_imp, FUGR include, ENHO-active class (COMPUTE + MAIN);
  *                          set tests use --json to verify ADT-accepted line number;
  *                          full session in debug-repl-scenarios.sh / debug-json-scenarios.js)
+ *   - slg1:   7 read-only tests (contract, messages, lookup, pagination; explicit data-dependent skips)
  *   - dump:    4 tests (basic list, user filter, date filter, JSON output)
  *   - ref:     3 tests (topics, repos, search)
  *   - upgrade: 4 tests (check, dry-run, invalid version, cli-only)
@@ -62,6 +63,7 @@ function rapActiveSource(type, name) {
 let rapLegacyDir;
 let rapXmlDir;
 const commandTestCases = [
+  ...require('./slg1-command-cases')(),
   // ===================================================================
   // PULL COMMAND - 1 test
   // Purpose: Test pulling specific files

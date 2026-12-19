@@ -84,6 +84,7 @@ abapgit-agent view --objects ZCL_MY_CLASS    # View object definition
 abapgit-agent preview --objects SFLIGHT      # Preview table data
 abapgit-agent where --objects ZCL_MY_CLASS   # Where-used list
 abapgit-agent dump --date TODAY              # Query short dumps (ST22)
+abapgit-agent slg1 --object APP_LOG --messages # Read SLG1 logs and complete messages
 abapgit-agent debug set --files abap/zcl_my_class.clas.abap:42  # Set breakpoint
 ```
 

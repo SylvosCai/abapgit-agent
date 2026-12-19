@@ -120,6 +120,18 @@ With prerequisites already available, `npm run test:cmd:syntax -- --no-setup` ru
 
 Command verifiers receive `verify(stdout, { exitCode, stderr })` on both zero and nonzero exits. RAP negatives require exit 1 **and** the intended structured diagnostic, so an authentication failure or crash cannot count as a successful negative test. Older one-argument verifiers remain supported. Setup, verification, and cleanup failures fail the case; demo mode runs the same hooks.
 
+### SLG1 read-only command tests
+
+```bash
+npm run test:cmd -- --command=slg1 --no-setup
+```
+
+Requires an installed SLG1 backend and a test user authorized to read the selected logs. Seven cases cover help, invalid arguments, header/message JSON contracts, exact log lookup and pagination. They share a closed seven-day UTC window ending yesterday and use returned log numbers, never fixed production counts, users or message text. No logs are created/deleted and no SAP setup or activation is needed with `--no-setup`.
+
+Empty searches pass the empty-result contract. Nonempty lookup and next-page coverage are explicitly **SKIPPED**, not counted as passes, when the sample has no messages or second page. A log expiring between search and lookup also skips that dependent case. Cross-request totals and duplicate checks are not asserted because SLG1 provides no snapshot; each response still must satisfy its own counts, identities and ordering. Deterministic rendering/grouping coverage remains in ABAP tests; guaranteed nonempty real-system coverage would require a separately authorized fixture.
+
+Command cases may supply `skip()` returning a reason before execution, or a verifier may return `{ skipped: true, reason }` after execution. Both synchronous and demo runners report skips separately from passes.
+
 ### SO10 Lifecycle
 
 ```bash

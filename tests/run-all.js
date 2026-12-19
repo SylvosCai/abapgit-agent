@@ -390,16 +390,21 @@ function runDemoCommand(command, testName, verify, shouldPause = true) {
 
       // Verify result
       let commandPassed = false;
+      let skipped = null;
       try {
-        commandPassed = !signal && Number.isInteger(code) && (verify
-          ? Boolean(verify(output, { exitCode: code, stderr }))
-          : code === 0);
+        if (!signal && Number.isInteger(code)) {
+          const verdict = verify ? verify(output, { exitCode: code, stderr }) : code === 0;
+          skipped = verdict?.skipped ? verdict.reason || 'Data-dependent case unavailable' : null;
+          commandPassed = !skipped && Boolean(verdict);
+        }
       } catch (error) {
         stderr += error.message;
       }
 
       // Print result
-      if (commandPassed) {
+      if (skipped) {
+        console.log(colorize('yellow', `  SKIPPED: ${skipped}`));
+      } else if (commandPassed) {
         console.log(colorize('green', '  ✅ PASSED'));
       } else {
         console.log(colorize('red', '  ❌ FAILED'));
@@ -410,7 +415,7 @@ function runDemoCommand(command, testName, verify, shouldPause = true) {
         await pause();
       }
 
-      resolve({ passed: commandPassed, output: commandPassed ? output : output + stderr });
+      resolve({ passed: commandPassed, skipped: !!skipped, output: skipped || (commandPassed ? output : output + stderr) });
     });
 
     child.on('error', async (error) => {
@@ -431,6 +436,12 @@ async function runDemoCommandTests(testCases, startTime) {
   const results = [];
 
   for (const testCase of testCases) {
+    const reason = testCase.skip?.();
+    if (reason) {
+      printWarning(`${testCase.command} ${testCase.name}: SKIPPED — ${reason}`);
+      results.push({ ...testCase, passed: false, skipped: true, output: reason });
+      continue;
+    }
     let result = { passed: false, output: '' };
     try {
       if (testCase.setup) testCase.setup();
@@ -441,15 +452,15 @@ async function runDemoCommandTests(testCases, startTime) {
     } finally {
       if (testCase.cleanup) {
         try { testCase.cleanup(); }
-        catch (error) { result.passed = false; result.output += `\nCleanup failed: ${error.message}`; }
+        catch (error) { result.passed = false; result.skipped = false; result.output += `\nCleanup failed: ${error.message}`; }
       }
     }
-    results.push({ ...testCase, passed: result.passed, output: result.output.substring(0, 200) });
+    results.push({ ...testCase, passed: result.passed, skipped: !!result.skipped, output: result.output.substring(0, 200) });
   }
 
   const duration = ((Date.now() - startTime) / 1000).toFixed(1);
   const passedCount = results.filter(r => r.passed).length;
-  const totalCount = results.length;
+  const totalCount = results.filter(r => !r.skipped).length;
 
   if (passedCount === totalCount) {
     printSuccess(`Command tests: ${passedCount}/${totalCount} passed (${duration}s)`);
@@ -512,9 +523,16 @@ function runCommandTests(demoMode = false, commandFilter = null) {
 
   // Original synchronous implementation
   for (const testCase of filteredCases) {
+    const reason = testCase.skip?.();
+    if (reason) {
+      printWarning(`${testCase.command} ${testCase.name}: SKIPPED — ${reason}`);
+      results.push({ ...testCase, passed: false, skipped: true, output: reason });
+      continue;
+    }
     process.stdout.write(`  Testing: ${testCase.command} ${testCase.name}... `);
 
     let commandPassed = false;
+    let skipped = null;
     let output = '';
 
     try {
@@ -539,7 +557,9 @@ function runCommandTests(demoMode = false, commandFilter = null) {
 
       // A nonzero exit still needs the case's diagnostic verification.
       if (testCase.verify) {
-        commandPassed = Boolean(testCase.verify(output, { exitCode, stderr }));
+        const verdict = testCase.verify(output, { exitCode, stderr });
+        skipped = verdict?.skipped ? verdict.reason || 'Data-dependent case unavailable' : null;
+        commandPassed = !skipped && Boolean(verdict);
       } else if (exitCode !== 0) {
         commandPassed = !testCase.expectSuccess;
       } else {
@@ -573,12 +593,16 @@ function runCommandTests(demoMode = false, commandFilter = null) {
           testCase.cleanup();
         } catch (cleanupError) {
           commandPassed = false;
+          skipped = null;
           output += `\nCleanup failed: ${cleanupError.message}`;
         }
       }
     }
 
-    if (commandPassed) {
+    if (skipped) {
+      console.log(colorize('yellow', `SKIPPED: ${skipped}`));
+      results.push({ ...testCase, passed: false, skipped: true, output: skipped });
+    } else if (commandPassed) {
       console.log(colorize('green', '✅'));
       results.push({ ...testCase, passed: true, output: '' });
     } else {
@@ -589,7 +613,7 @@ function runCommandTests(demoMode = false, commandFilter = null) {
 
   const duration = ((Date.now() - startTime) / 1000).toFixed(1);
   let passedCount = results.filter(r => r.passed).length;
-  let totalCount = results.length;
+  let totalCount = results.filter(r => !r.skipped).length;
 
   // Run lifecycle tests (init, create, import, delete) ONLY if no command filter is specified
   if (!commandFilter) {
@@ -656,7 +680,7 @@ function runCommandTests(demoMode = false, commandFilter = null) {
     printError(`Command tests: ${passedCount}/${totalCount} passed (${duration}s)`);
 
     // Show failed tests
-    const failed = results.filter(r => !r.passed);
+    const failed = results.filter(r => !r.passed && !r.skipped);
     if (failed.length > 0) {
       console.log('\nFailed tests:');
       for (const f of failed) {

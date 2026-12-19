@@ -71,11 +71,10 @@ Complete these stages in order. Do not implement a new command until the maintai
 
 ### 1. Write and approve the spec
 
-- Before drafting `docs/<category>/<name>-command.md`, read a comparable command doc in the same category in full and use its structure and Jekyll front matter as the template. For Explore commands with filters and JSON output, start with `docs/explore/dump-command.md`. The `parent:` must match the category page's title exactly.
-- Use `# <name> Command Requirements` and the established section order: Overview, Command, Prerequisite, Parameters, Tasks, Output, Response Structure, Error Handling, Examples, Implementation. Write a command reference, not a feature proposal or project plan.
-- Keep prose short and user-focused. Use fenced usage examples, parameter/error tables, a numbered execution flow and both human-readable and valid JSON output examples where applicable. Keep backend design and acceptance checks under Implementation; label illustrative output and unverified APIs honestly.
-- Define scope, options, CLI/backend contracts, output, errors and acceptance criteria. Mark the command as proposed and note whether its behavior depends on ABAP object type.
-- Before submitting the spec for maintainer review, compare its style and headings with the template and check example/parameter/response consistency, JSON and front matter. Resolve review feedback before implementation.
+- Before drafting `docs/<category>/<name>-command.md`, read `docs/setup/init-command.md`, `docs/setup/create-command.md` and `docs/development/pull-command.md` in full. Follow their concise command-reference style and choose sections appropriate to the command; do not impose a fixed section list. Use category-appropriate Jekyll front matter; `parent:` must match the category page's title exactly.
+- Describe usage, prerequisites, options/defaults, execution flow, output, errors and relevant behavior in plain language, with generic examples. Include request/response contracts where needed—not discussion history, feature-request rationale or an implementation plan.
+- Keep implementation status, progress, investigation evidence and verification results in a temporary work file, not the spec. Define expected behavior in the spec; track acceptance checks and object-matrix relevance in the work file.
+- Before maintainer review, check style against the references, consistency of parameters/examples/responses, JSON and front matter. Resolve feedback before implementation; do not advertise the command as available until it is implemented.
 
 ### 2. Implement the approved command
 
@@ -92,6 +91,6 @@ Complete these stages in order. Do not implement a new command until the maintai
 
 ### 4. Finalize documentation
 
-- Reconcile the spec with implemented and verified behavior; remove its proposed status only once implemented, and state remaining verification limits.
+- Reconcile the spec with the command's actual contract and capability limits. Keep implementation and verification status in the temporary work file, not the command reference.
 - Add the command to `docs/commands.md`. For object-type-dependent commands, update `docs/reference/object-command-support.md`, the single support matrix, and rerun its checks after editing it.
 - Update `README.md` only when the command changes the quick start or a highlighted workflow; do not duplicate the full command list there.

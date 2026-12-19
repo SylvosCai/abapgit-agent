@@ -36,6 +36,7 @@ CLASS zcl_abgagt_cmd_factory IMPLEMENTATION.
       ( command = zif_abgagt_command=>gc_where   class_name = 'ZCL_ABGAGT_COMMAND_WHERE' )
       ( command = zif_abgagt_command=>gc_syntax class_name = 'ZCL_ABGAGT_COMMAND_SYNTAX' )
       ( command = zif_abgagt_command=>gc_dump      class_name = 'ZCL_ABGAGT_COMMAND_DUMP' )
+      ( command = zif_abgagt_command=>gc_slg1      class_name = 'ZCL_ABGAGT_COMMAND_SLG1' )
       ( command = zif_abgagt_command=>gc_transport class_name = 'ZCL_ABGAGT_COMMAND_TRANSPORT' )
       ( command = zif_abgagt_command=>gc_drop      class_name = 'ZCL_ABGAGT_COMMAND_DROP' )
       ( command = zif_abgagt_command=>gc_customize class_name = 'ZCL_ABGAGT_COMMAND_CUSTOMIZE' )

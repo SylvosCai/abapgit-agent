@@ -30,6 +30,7 @@ const { loadConfig, getTransport, isAbapIntegrationEnabled, getSafeguards, getCo
 // Get terminal width for responsive table
 const getTermWidth = () => process.stdout.columns || 80;
 const TERM_WIDTH = getTermWidth();
+let commandErrorHandler;
 
 async function main() {
   const { args, override: logonClient, lockWaitTimeoutSeconds } = parseGlobal(process.argv.slice(2));
@@ -50,12 +51,16 @@ async function main() {
   // Check if this is a modular command
   if (commandModules[command] || command === '--help' || command === '-h') {
     const cmd = command === '--help' || command === '-h' ? commandModules.help : commandModules[command];
+    if (cmd.handleError) commandErrorHandler = error => cmd.handleError(args.slice(1), error);
 
     const offline = args.includes('--help') || args.includes('-h') || ['system', 'logon', 'credential'].includes(command);
     const effectiveLockWait = !offline && supportsLockWait
       ? require('../src/config').getLockWaitTimeout(lockWaitTimeoutSeconds) : undefined;
+    // Validate commands that opt in before resolving credentials or contacting SAP.
+    if (!offline && cmd.validateArgs && !cmd.validateArgs(args.slice(1))) return;
     // Help and catalog operations must not trigger connection or version probes.
     if (!offline && cmd.requiresAbapConfig && !isAbapIntegrationEnabled()) {
+      if (commandErrorHandler) throw new Error('ABAP Git Agent is not configured for this repository');
       console.log(`
 ⚠️  ABAP Git Agent not configured for this repository.
 
@@ -136,6 +141,10 @@ To enable integration:
 }
 
 main().catch((err) => {
+  if (commandErrorHandler) {
+    commandErrorHandler(err);
+    return;
+  }
   // Known CLI errors (e.g. pull conflict) already printed their own output — skip re-printing.
   // For all other unexpected errors, print the message without the stack trace.
   if (!err._isPullError && !err._isTransportError) {

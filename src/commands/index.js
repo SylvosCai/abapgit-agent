@@ -22,6 +22,7 @@ module.exports = {
   preview:   require('./preview'),
   where:     require('./where'),
   dump:      require('./dump'),
+  slg1:      require('./slg1'),
   debug:     require('./debug'),
   run:       require('./run'),
   ref:       require('./ref'),

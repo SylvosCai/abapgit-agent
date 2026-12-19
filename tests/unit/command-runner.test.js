@@ -187,3 +187,42 @@ test.each([
     .find(testCase => testCase.command === 'upgrade' && testCase.args.includes('99.99.99'));
   expect(invalidVersion.verify(stdout, { exitCode, stderr })).toBe(expected);
 });
+
+
+test('data-dependent skips are explicit and not counted as passes', () => {
+  addCase(() => true, { skip: () => 'No sampled logs' });
+  const result = runCommandTests(false, 'syntax');
+  expect(spawnSync).not.toHaveBeenCalled();
+  expect(result).toMatchObject({ success: true, passedCount: 0, totalCount: 0 });
+  expect(result.results[0]).toMatchObject({ passed: false, skipped: true, output: 'No sampled logs' });
+});
+
+test('a verifier can report expiration without a false pass', () => {
+  addCase(() => ({ skipped: true, reason: 'Log expired' }));
+  spawnSync.mockReturnValue({ stdout: '{}', status: 0 });
+  const result = runCommandTests(false, 'syntax');
+  expect(result).toMatchObject({ success: true, passedCount: 0, totalCount: 0 });
+  expect(result.results[0]).toMatchObject({ passed: false, skipped: true, output: 'Log expired' });
+});
+
+test('cleanup failure overrides a skipped verdict', () => {
+  addCase(() => ({ skipped: true, reason: 'Log expired' }), { cleanup: () => { throw new Error('cleanup failure'); } });
+  spawnSync.mockReturnValue({ stdout: '{}', status: 0 });
+  const result = runCommandTests(false, 'syntax');
+  expect(result).toMatchObject({ success: false, passedCount: 0, totalCount: 1 });
+  expect(result.results[0].output).toContain('cleanup failure');
+});
+
+test('demo preserves skipped verdicts and excludes preconditions without spawning', async () => {
+  addCase(() => true, { skip: () => 'No second page' });
+  const result = await runDemoCommandTests(cases, Date.now());
+  expect(spawn).not.toHaveBeenCalled();
+  expect(result).toMatchObject({ success: true, passedCount: 0, totalCount: 0 });
+  expect(result.results[0].skipped).toBe(true);
+});
+
+test('demo verifier skips are not truthy passes', async () => {
+  spawn.mockImplementation(() => demoChild('{}', '', 0));
+  expect(await runDemoCommand('syntax', 'expired', () => ({ skipped: true, reason: 'Log expired' }), false))
+    .toMatchObject({ passed: false, skipped: true, output: 'Log expired' });
+});

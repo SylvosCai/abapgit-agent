@@ -112,6 +112,9 @@ Commands:
   dump [--user <user>] [--date <date>] [--time <HH:MM..HH:MM>] [--timezone <tz>] [--program <prog>] [--error <error>] [--limit <n>] [--detail <n>] [--json]
     Query short dumps (ST22) from ABAP system. Use --detail <n> to view full details.
 
+  slg1 [--object <object>] [--subobject <subobject>] [--user <user>] [--date <date>] [--messages] [--json]
+    Read persisted SLG1 application logs, with complete grouped messages and log pagination.
+
   ref <pattern> [--json]
     Search ABAP reference repositories for patterns. Requires referenceFolder in .abapGitAgent.
 

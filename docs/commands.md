@@ -39,6 +39,7 @@ See [Object Types and Command Support](reference/object-command-support.md) for 
 | [where](explore/where-command.md) | ✅ | Where-used list - find object references |
 | [preview](explore/preview-command.md) | ✅ | Preview table/CDS view data |
 | [dump](explore/dump-command.md) | ✅ | Query short dumps (ST22) from ABAP system |
+| [slg1](explore/slg1-command.md) | ✅ | Read application logs and complete, ordered messages |
 | [debug](development/debug-command.md) | ✅ | Interactive ABAP debugger via ADT REST API |
 | [run](development/run-command.md) | ✅ | Execute ABAP program (`--program`) or class implementing `IF_OO_ADT_CLASSRUN` (`--class`) |
 | [transport](development/transport-command.md) | ✅ | List, create, check, and release SAP transport requests |
