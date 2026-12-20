@@ -2,6 +2,28 @@
 title: Release Notes
 ---
 
+## v1.25.1
+
+### Bug Fixes
+
+- Distinguish legacy, empty, and malformed conflict fingerprints.
+- Preserve full object identities within conflict error limits.
+
+### Improvements
+
+- Clarify unverifiable local edits and blocked imports.
+- Require explicit review and approval for scoped recovery.
+
+### Documentation
+
+- Explain recovery without automatic metadata migration.
+- Distinguish baseline recovery from version compatibility issues.
+
+---
+
+---
+
+
 ## v1.25.0
 
 ### New Features
