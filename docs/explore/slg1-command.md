@@ -123,7 +123,7 @@ Group messages beneath their log number and preserve persisted message order. Pr
   Application Logs (1 of 1 returned) [UTC]
 
   Log Number            Date        Time      Object   Subobject  User
-  00000000000000000001  2026-01-15  08:00:00  APP_LOG  PROCESS  DEMO_USER
+  1                     2026-01-15  08:00:00  APP_LOG  PROCESS  DEMO_USER
 
   Use --messages to include message text
   Remaining logs: 0
@@ -131,8 +131,12 @@ Group messages beneath their log number and preserve persisted message order. Pr
 
 ### Messages (`--messages`)
 
-Messages show both an emoji severity indicator and the original SAP type in
-brackets. The message number remains visible so persisted ordering is easy to follow.
+Messages start with an emoji severity indicator, followed by the message number
+and full text. Known types do not repeat the SAP code in brackets. Human-readable
+message numbers omit leading zeros and are right-aligned to the widest number in
+each log. Log numbers also omit leading zeros in human-readable headers and the
+headers-only table; `--log-number` accepts these abbreviated identifiers. JSON
+retains original identifiers with leading zeros, message types and text.
 
 | SAP message type | Indicator | Meaning |
 |------------------|-----------|---------|
@@ -149,19 +153,35 @@ Unrecognized types use ❔ alongside their literal `[type]`. JSON output keeps
 ```text
   Application Logs (1 of 1 returned) [UTC]
 
-  Log 00000000000000000001 — APP_LOG / PROCESS — DEMO_USER
-  2026-01-15 08:00:00
-    000001 ℹ️ [I] Processing started
-    000002 ✅ [S] Processing completed
+  Log 1 | APP_LOG/PROCESS | DEMO_USER | 2026-01-15 08:00:00
+    ℹ️ 1  Processing started
+    ✅ 2  Processing completed
 
   Messages returned: 2
   Remaining logs: 0
 ```
 
+A complete log header stays on one line when it fits. On narrower terminals,
+only the object/subobject and user move below; the timestamp remains attached to
+the displayed log identifier:
+
+```text
+  Log 1 | 2026-01-15 08:00:00
+    APP_LOG/PROCESS | DEMO_USER
+    ℹ️   1  Processing started
+    ⚠️  10  Processing warning
+    ✅ 123  Processing completed
+```
+
+One blank line separates logs. Unknown severities retain their literal `[type]`
+next to ❔; severity padding keeps number and text columns aligned within the log.
+When output is redirected or terminal width is unavailable, headers use the
+single-line layout without truncation.
+
 ### Terminal Width
 
-Message text uses the terminal's available columns after the short message-number
-and severity prefix. There is no fixed 80-column text area or truncated message
+Message text uses the terminal's available columns after the severity and
+right-aligned message-number prefix. There is no fixed 80-column text area or truncated message
 column. Wrapping accounts for the display width of emoji and Unicode characters.
 
 On a terminal, long lines wrap at the detected screen width, preferring word or
@@ -175,15 +195,14 @@ Ambiguous-width Unicode characters are treated as one column.
 For example, a wide terminal keeps this message on one line:
 
 ```text
-    000003 ℹ️ [I] Path[0]: /documents/projects/annual-review/working-papers/attachments/request-details.xml
+    ℹ️ 3  Path[0]: /documents/projects/annual-review/working-papers/attachments/request-details.xml
 ```
 
 A 60-column terminal wraps the same text with aligned continuation lines:
 
 ```text
-    000003 ℹ️ [I] Path[0]: /documents/projects/
-                  annual-review/working-papers/attachments/
-                  request-details.xml
+    ℹ️ 3  Path[0]: /documents/projects/annual-review/
+          working-papers/attachments/request-details.xml
 ```
 
 Messages remain separate records in their original log and order. Short stored

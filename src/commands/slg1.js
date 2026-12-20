@@ -137,11 +137,12 @@ function characterWidth(character) {
     code >= 0x20000 && code <= 0x3fffd) ? 2 : 1;
 }
 
-function messageOutput(message, columns) {
-  const icons = { S: '✅', I: 'ℹ️', W: '⚠️', E: '❌', A: '🛑', X: '💥' };
-  const icon = Object.hasOwn(icons, message.MESSAGE_TYPE) ? icons[message.MESSAGE_TYPE] : '❔';
-  const prefix = `    ${message.MESSAGE_NUMBER} ${icon} [${message.MESSAGE_TYPE}] `;
-  const prefixWidth = [...graphemes.segment(prefix)].reduce((sum, part) => sum + characterWidth(part.segment), 0);
+function displayWidth(text) {
+  return [...graphemes.segment(text)].reduce((sum, part) => sum + characterWidth(part.segment), 0);
+}
+
+function messageOutput(message, columns, prefix) {
+  const prefixWidth = displayWidth(prefix);
   if (!Number.isInteger(columns) || columns < prefixWidth + 2) return prefix + message.TEXT;
   const available = columns - prefixWidth;
   const lines = [];
@@ -169,16 +170,32 @@ function messageOutput(message, columns) {
 function render(result, format, timezone) {
   console.log(`\n  Application Logs (${result.RETURNED} of ${result.TOTAL} returned) [${timezone}]\n`);
   if (!result.MESSAGES_INCLUDED && result.TOTAL) console.log('  Log Number            Date        Time      Object   Subobject  User');
-  for (const log of result.LOGS) {
+  for (const [index, log] of result.LOGS.entries()) {
     const local = localStamp(stampDate(log.UTC_TIMESTAMP), format);
     const date = `${local.slice(0, 4)}-${local.slice(4, 6)}-${local.slice(6, 8)}`;
     const time = `${local.slice(8, 10)}:${local.slice(10, 12)}:${local.slice(12, 14)}`;
+    const logNumber = log.LOG_NUMBER.replace(/^0+(?=\d)/, '');
     if (result.MESSAGES_INCLUDED) {
-      console.log(`  Log ${log.LOG_NUMBER} — ${log.OBJECT} / ${log.SUBOBJECT} — ${log.USER}`);
-      console.log(`  ${date} ${time}`);
+      if (index) console.log('');
       const columns = process.stdout.isTTY ? process.stdout.columns : undefined;
-      for (const message of log.MESSAGES) console.log(messageOutput(message, columns));
-    } else console.log(`  ${log.LOG_NUMBER.padEnd(20)}  ${date}  ${time}  ${log.OBJECT}  ${log.SUBOBJECT}  ${log.USER}`);
+      const info = `${log.OBJECT}/${log.SUBOBJECT} | ${log.USER}`;
+      const header = `  Log ${logNumber} | ${info} | ${date} ${time}`;
+      if (Number.isInteger(columns) && columns > 0 && displayWidth(header) > columns) {
+        console.log(`  Log ${logNumber} | ${date} ${time}`);
+        console.log(`    ${info}`);
+      } else console.log(header);
+      const icons = { S: '✅', I: 'ℹ️', W: '⚠️', E: '❌', A: '🛑', X: '💥' };
+      const messages = log.MESSAGES.map(message => ({ message,
+        number: message.MESSAGE_NUMBER.replace(/^0+(?=\d)/, ''),
+        severity: Object.hasOwn(icons, message.MESSAGE_TYPE) ? icons[message.MESSAGE_TYPE] : `❔ [${message.MESSAGE_TYPE}]`
+      }));
+      const numberWidth = messages.reduce((width, row) => Math.max(width, row.number.length), 1);
+      const severityWidth = messages.reduce((width, row) => Math.max(width, displayWidth(row.severity)), 2);
+      for (const { message, number, severity } of messages) {
+        const prefix = `    ${severity}${' '.repeat(severityWidth - displayWidth(severity))} ${number.padStart(numberWidth)}  `;
+        console.log(messageOutput(message, columns, prefix));
+      }
+    } else console.log(`  ${logNumber.padEnd(20)}  ${date}  ${time}  ${log.OBJECT}  ${log.SUBOBJECT}  ${log.USER}`);
   }
   if (!result.TOTAL) console.log('  No application logs found for the given filters.');
   if (result.MESSAGES_INCLUDED) console.log(`\n  Messages returned: ${result.MESSAGE_COUNT}`);

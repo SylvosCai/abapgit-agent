@@ -133,30 +133,72 @@ describe('slg1 command', () => {
     await command.execute(['--messages', '--timezone', 'UTC'], context);
     const output = logs.mock.calls.map(c => c[0]).join('\n');
     expect(output).toContain(text);
-    expect(output.indexOf('000003')).toBeLessThan(output.indexOf('000005'));
+    expect(output.indexOf('ℹ️ 3  ')).toBeLessThan(output.indexOf('⚠️ 5  '));
     expect(output).toContain('Remaining logs: 249');
     expect(output).toContain('--offset 1');
   });
   const messageResult = text => Object.assign(result, { TOTAL: 1, RETURNED: 1, MESSAGES_INCLUDED: true, MESSAGE_COUNT: 1,
     LOGS: [{ LOG_NUMBER: '00001', OBJECT: 'APP_LOG', SUBOBJECT: 'PROCESS', USER: 'DEMO_USER',
       UTC_TIMESTAMP: '20260115080000', MESSAGES: [{ MESSAGE_NUMBER: '000001', MESSAGE_TYPE: 'I', TEXT: text }] }] });
-  const messageLine = () => logs.mock.calls.map(c => c[0]).find(line => line.startsWith('    000001'));
+  const messageLine = () => logs.mock.calls.map(c => c[0]).find(line => /^    [✅ℹ⚠❌🛑💥❔]/u.test(line));
   test.each([['S', '✅'], ['I', 'ℹ️'], ['W', '⚠️'], ['E', '❌'], ['A', '🛑'], ['X', '💥'], ['?', '❔']])(
-    'human output shows %s severity with %s and retains the SAP type', async (type, icon) => {
+    'human output shows %s severity first and preserves the original JSON', async (type, icon) => {
       messageResult('Message text').LOGS[0].MESSAGES[0].MESSAGE_TYPE = type;
       await command.execute(['--messages', '--timezone', 'UTC'], context);
-      expect(messageLine()).toBe(`    000001 ${icon} [${type}] Message text`);
+      expect(messageLine()).toBe(`    ${icon}${type === '?' ? ' [?]' : ''} 1  Message text`);
       logs.mockClear();
       await command.execute(['--messages', '--json', '--timezone', 'UTC'], context);
       expect(logs).toHaveBeenCalledTimes(1);
       expect(JSON.parse(logs.mock.calls[0][0])).toEqual(result);
+      expect(result.LOGS[0].MESSAGES[0].MESSAGE_NUMBER).toBe('000001');
       expect(logs.mock.calls[0][0]).not.toContain(icon);
     });
+  test('numbers are unpadded, right aligned per log and not converted to JavaScript numbers', async () => {
+    messageResult('start');
+    const numbers = ['000001', '000009', '000010', '000123', '001000', '9007199254740993'];
+    result.LOGS[0].MESSAGES = numbers.map(MESSAGE_NUMBER => ({ MESSAGE_NUMBER, MESSAGE_TYPE: 'I', TEXT: 'text' }));
+    result.LOGS.push({ ...result.LOGS[0], LOG_NUMBER: '00002', MESSAGES: [
+      { MESSAGE_NUMBER: '000000', MESSAGE_TYPE: 'W', TEXT: 'zero' }] });
+    await command.execute(['--messages', '--timezone', 'UTC'], context);
+    const lines = logs.mock.calls.map(c => c[0]);
+    for (const number of numbers) expect(lines).toContain(`    ℹ️ ${number.replace(/^0+(?=\d)/, '').padStart(16)}  text`);
+    expect(lines).toContain('    ⚠️ 0  zero');
+    expect(lines).toContain('');
+    expect(result.LOGS[0].MESSAGES.map(m => m.MESSAGE_NUMBER)).toEqual(numbers);
+  });
+  test('known and unknown severities keep number and text columns aligned within a log', async () => {
+    messageResult('known');
+    result.LOGS[0].MESSAGES.push({ MESSAGE_NUMBER: '000123', MESSAGE_TYPE: '?', TEXT: 'unknown' });
+    await command.execute(['--messages', '--timezone', 'UTC'], context);
+    expect(logs.mock.calls.map(c => c[0])).toContain('    ℹ️       1  known');
+    expect(logs.mock.calls.map(c => c[0])).toContain('    ❔ [?] 123  unknown');
+  });
+  test('wide headers show the unpadded log identity and timestamp on one line', async () => {
+    setTerminal(180); messageResult('text').LOGS[0].LOG_NUMBER = '00000000000000000001';
+    await command.execute(['--messages', '--timezone', 'UTC'], context);
+    expect(logs.mock.calls.map(c => c[0])).toContain('  Log 1 | APP_LOG/PROCESS | DEMO_USER | 2026-01-15 08:00:00');
+    expect(result.LOGS[0].LOG_NUMBER).toBe('00000000000000000001');
+    expect(logs.mock.calls.map(c => c[0])).not.toContain('  2026-01-15 08:00:00');
+  });
+  test('narrow headers attach the timestamp to the log number and move only context below', async () => {
+    setTerminal(50); messageResult('text').LOGS[0].LOG_NUMBER = '00000000000000000001';
+    await command.execute(['--messages', '--timezone', 'UTC'], context);
+    expect(logs.mock.calls.map(c => c[0])).toContain('  Log 1 | 2026-01-15 08:00:00');
+    expect(logs.mock.calls.map(c => c[0])).toContain('    APP_LOG/PROCESS | DEMO_USER');
+  });
+  test('header fit uses display width rather than Unicode string length', async () => {
+    const log = messageResult('text').LOGS[0]; log.OBJECT = '界'.repeat(10);
+    const header = `  Log 1 | ${log.OBJECT}/${log.SUBOBJECT} | ${log.USER} | 2026-01-15 08:00:00`;
+    setTerminal(header.length);
+    await command.execute(['--messages', '--timezone', 'UTC'], context);
+    expect(logs.mock.calls.map(c => c[0])).not.toContain(header);
+    expect(logs.mock.calls.map(c => c[0])).toContain('    界界界界界界界界界界/PROCESS | DEMO_USER');
+  });
   test('wide terminal uses more than 80 columns without premature wrapping', async () => {
     setTerminal(180); const text = '/documents/' + 'working-papers/'.repeat(8);
     messageResult(text);
     await command.execute(['--messages', '--timezone', 'UTC'], context);
-    expect(messageLine()).toBe('    000001 ℹ️ [I] ' + text);
+    expect(messageLine()).toBe('    ℹ️ 1  ' + text);
     expect(messageLine().length).toBeGreaterThan(80);
   });
   test('60-column path layout matches the spec and preserves all path characters', async () => {
@@ -165,33 +207,32 @@ describe('slg1 command', () => {
     messageResult(text);
     await command.execute(['--messages', '--timezone', 'UTC'], context);
     const output = messageLine();
-    expect(output).toBe('    000001 ℹ️ [I] Path[0]: /documents/projects/\n' +
-      '                  annual-review/working-papers/attachments/\n' +
-      '                  request-details.xml');
+    expect(output).toBe('    ℹ️ 1  Path[0]: /documents/projects/annual-review/\n' +
+      '          working-papers/attachments/request-details.xml');
     expect(output.split('\n').every(line => line.length <= 60)).toBe(true);
-    expect(output.slice(18).replace(/\n {18}/g, '')).toBe(text);
+    expect(output.slice(10).replace(/\n {10}/g, '')).toBe(text);
   });
   test('wrapping preserves Unicode graphemes, combining marks and emoji width', async () => {
-    setTerminal(24);
+    setTerminal(16);
     const text = '界界界e\u0301👩‍💻🇩🇪✅界';
     messageResult(text);
     await command.execute(['--messages', '--timezone', 'UTC'], context);
-    expect(messageLine()).toBe('    000001 ℹ️ [I] 界界界\n                  e\u0301👩‍💻🇩🇪\n                  ✅界');
+    expect(messageLine()).toBe('    ℹ️ 1  界界界\n          e\u0301👩‍💻🇩🇪\n          ✅界');
   });
   test('stored line breaks, blank lines and spaces survive aligned text output', async () => {
     setTerminal(80); messageResult('first\n\n  indented\n');
     await command.execute(['--messages', '--timezone', 'UTC'], context);
-    expect(messageLine()).toBe('    000001 ℹ️ [I] first\n                  \n                    indented\n                  ');
+    expect(messageLine()).toBe('    ℹ️ 1  first\n          \n            indented\n          ');
   });
   test('unbroken long text wraps without truncation', async () => {
-    setTerminal(24); const text = 'abcdefghijklmno'; messageResult(text);
+    setTerminal(16); const text = 'abcdefghijklmno'; messageResult(text);
     await command.execute(['--messages', '--timezone', 'UTC'], context);
-    expect(messageLine()).toBe('    000001 ℹ️ [I] abcdef\n                  ghijkl\n                  mno');
+    expect(messageLine()).toBe('    ℹ️ 1  abcdef\n          ghijkl\n          mno');
   });
   test.each([[40, false], [undefined, true], [10, true]])('redirected, unknown or unusable width %s/%s does not hard-wrap', async (width, isTTY) => {
     setTerminal(width, isTTY); const text = 'a'.repeat(100) + '\nsecond'; messageResult(text);
     await command.execute(['--messages', '--timezone', 'UTC'], context);
-    expect(messageLine()).toBe('    000001 ℹ️ [I] ' + text);
+    expect(messageLine()).toBe('    ℹ️ 1  ' + text);
   });
   test('JSON text is unaffected by a narrow terminal', async () => {
     setTerminal(24); messageResult('a'.repeat(100) + '\nsecond');
@@ -206,8 +247,22 @@ describe('slg1 command', () => {
     const output = logs.mock.calls.map(c => c[0]).join('\n');
     expect(output).toContain('Use --messages');
     expect(output).toContain('Log Number');
-    expect(output).toContain('2026-01-15  08:00:00  APP_LOG  PROCESS  DEMO_USER');
+    expect(output).toContain('  1                     2026-01-15  08:00:00  APP_LOG  PROCESS  DEMO_USER');
+    expect(output).not.toContain('00001');
+    expect(result.LOGS[0].LOG_NUMBER).toBe('00001');
   });
+  test.each([['00000000000000000000', '0'], ['00009007199254740993', '9007199254740993']])(
+    'log %s displays as %s without numeric conversion or JSON mutation', async (original, displayed) => {
+      messageResult('text').LOGS[0].LOG_NUMBER = original;
+      await command.execute(['--messages', '--timezone', 'UTC'], context);
+      expect(logs.mock.calls.map(c => c[0])).toContain(`  Log ${displayed} | APP_LOG/PROCESS | DEMO_USER | 2026-01-15 08:00:00`);
+      logs.mockClear(); result.MESSAGES_INCLUDED = false;
+      await command.execute(['--timezone', 'UTC'], context);
+      expect(logs.mock.calls.map(c => c[0])).toContain(`  ${displayed.padEnd(20)}  2026-01-15  08:00:00  APP_LOG  PROCESS  DEMO_USER`);
+      logs.mockClear();
+      await command.execute(['--json', '--timezone', 'UTC'], context);
+      expect(JSON.parse(logs.mock.calls[0][0]).LOGS[0].LOG_NUMBER).toBe(original);
+    });
   test('JSON failure removes all partial data and reports a nonzero exit', async () => {
     post.mockResolvedValue({ SUCCESS: false, ERROR: 'Not authorized to read application logs',
       TOTAL: 296, LOGS: [{ secret: 'path' }] });
