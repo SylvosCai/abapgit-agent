@@ -48,6 +48,8 @@ CLASS ltcl_conflict_detector DEFINITION FOR TESTING DURATION SHORT RISK LEVEL HA
     METHODS first_pull_hash_failure         FOR TESTING RAISING zcx_abapgit_exception.
     METHODS invalid_hash_aborts             FOR TESTING RAISING zcx_abapgit_exception.
     METHODS untrusted_baseline_aborts       FOR TESTING RAISING zcx_abapgit_exception.
+    METHODS baseline_guidance_length        FOR TESTING RAISING zcx_abapgit_exception.
+    METHODS recovery_requires_success       FOR TESTING RAISING zcx_abapgit_exception.
     METHODS same_user_edit_protected        FOR TESTING RAISING zcx_abapgit_exception.
     METHODS hash_failure_preserves_batch    FOR TESTING RAISING zcx_abapgit_exception.
     METHODS dtel_roundtrip FOR TESTING RAISING zcx_abapgit_exception.
@@ -56,6 +58,9 @@ CLASS ltcl_conflict_detector DEFINITION FOR TESTING DURATION SHORT RISK LEVEL HA
     METHODS dtel_weak_baseline FOR TESTING RAISING zcx_abapgit_exception.
 
     " helpers
+    METHODS check_untrusted_baseline
+      IMPORTING iv_hash TYPE string iv_kind TYPE string
+      RAISING zcx_abapgit_exception.
     METHODS dtel_xml
       IMPORTING iv_text TYPE string DEFAULT 'Before' iv_fields TYPE string OPTIONAL
       RETURNING VALUE(rv_xml) TYPE string.
@@ -934,22 +939,85 @@ CLASS ltcl_conflict_detector IMPLEMENTATION.
   ENDMETHOD.
 
   METHOD untrusted_baseline_aborts.
-    DATA(lt_bad_hashes) = VALUE string_table( ( `sha_6_source` ) ( `` ) ( `malformed` ) ).
+    check_untrusted_baseline( iv_hash = `sha_6_source` iv_kind = `legacy fallback` ).
+    check_untrusted_baseline( iv_hash = `` iv_kind = `empty` ).
+    check_untrusted_baseline( iv_hash = `malformed` iv_kind = `malformed` ).
+  ENDMETHOD.
+
+  METHOD check_untrusted_baseline.
+    go_env->clear_doubles( ).
     DATA lt_meta TYPE STANDARD TABLE OF zabgagt_obj_meta WITH EMPTY KEY.
-    LOOP AT lt_bad_hashes INTO DATA(lv_bad_hash).
-      go_env->clear_doubles( ).
-      lt_meta = VALUE #( ( obj_type = 'CLAS' obj_name = 'ZCL_TEST' last_git_sha = lv_bad_hash ) ).
-      go_env->insert_test_data( lt_meta ).
-      DATA(lt_files) = VALUE zif_abgagt_conflict_detector=>ty_file_entries(
-        ( obj_type = 'CLAS' obj_name = 'ZCL_TEST' content = `source` local_content = `source` ) ).
-      TRY.
-          mo_cut->check_conflicts( it_files = lt_files iv_branch = 'main' ).
-          cl_abap_unit_assert=>fail( 'An untrusted baseline must abort even an idempotent pull' ).
-        CATCH zcx_abapgit_exception INTO DATA(lx_baseline).
-          cl_abap_unit_assert=>assert_char_cp(
-            act = lx_baseline->get_text( ) exp = '*Untrusted conflict baseline*ZCL_TEST*' ).
-      ENDTRY.
-    ENDLOOP.
+    lt_meta = VALUE #( ( obj_type = 'CLAS' obj_name = 'ZCL_TEST' last_git_sha = iv_hash
+                        last_branch = 'main' last_pulled_at = CONV #( '20261220010000' ) ) ).
+    go_env->insert_test_data( lt_meta ).
+    DATA(lt_files) = VALUE zif_abgagt_conflict_detector=>ty_file_entries(
+      ( obj_type = 'CLAS' obj_name = 'ZCL_TEST' content = `source` local_content = `source` ) ).
+    TRY.
+        mo_cut->check_conflicts( it_files = lt_files iv_branch = 'main' ).
+        cl_abap_unit_assert=>fail( 'An untrusted baseline must abort even an idempotent pull' ).
+      CATCH zcx_abapgit_exception INTO DATA(lx_baseline).
+        DATA(lv_message) = lx_baseline->get_text( ).
+        cl_abap_unit_assert=>assert_char_cp(
+          act = lv_message exp = |*Untrusted conflict baseline*ZCL_TEST ({ iv_kind })*| ).
+        cl_abap_unit_assert=>assert_char_cp( act = lv_message exp = '*cannot verify local edits*No import.*' ).
+        cl_abap_unit_assert=>assert_char_cp( act = lv_message exp = '*approve file-scoped --conflict-mode ignore.*' ).
+    ENDTRY.
+    SELECT SINGLE last_git_sha, last_branch, last_pulled_at FROM zabgagt_obj_meta
+      WHERE obj_type = 'CLAS' AND obj_name = 'ZCL_TEST' INTO @DATA(ls_after).
+    cl_abap_unit_assert=>assert_equals( act = ls_after-last_git_sha exp = lt_meta[ 1 ]-last_git_sha ).
+    cl_abap_unit_assert=>assert_equals( act = ls_after-last_branch exp = lt_meta[ 1 ]-last_branch ).
+    cl_abap_unit_assert=>assert_equals( act = ls_after-last_pulled_at exp = lt_meta[ 1 ]-last_pulled_at ).
+  ENDMETHOD.
+
+  METHOD baseline_guidance_length.
+    DATA(lv_name) = CONV tadir-obj_name( repeat( val = `Z` occ = 40 ) ).
+    DATA lt_meta TYPE STANDARD TABLE OF zabgagt_obj_meta WITH EMPTY KEY.
+    lt_meta = VALUE #( ( obj_type = 'PROG' obj_name = lv_name last_git_sha = 'sha_6_source' ) ).
+    go_env->insert_test_data( lt_meta ).
+    TRY.
+        mo_cut->check_conflicts( it_files = VALUE #( ( obj_type = 'PROG' obj_name = lv_name
+          content = `source` local_content = `source` ) ) iv_branch = 'main' ).
+        cl_abap_unit_assert=>fail( 'An untrusted baseline must abort' ).
+      CATCH zcx_abapgit_exception INTO DATA(lx_error).
+        DATA(lv_message) = lx_error->get_text( ).
+        cl_abap_unit_assert=>assert_true( act = xsdbool( strlen( lv_message ) <= 200 ) ).
+        cl_abap_unit_assert=>assert_char_cp( act = lv_message exp = |*{ lv_name } (legacy fallback)*| ).
+        cl_abap_unit_assert=>assert_char_cp( act = lv_message exp = '*approve file-scoped --conflict-mode ignore.*' ).
+    ENDTRY.
+  ENDMETHOD.
+
+  METHOD recovery_requires_success.
+    TEST-INJECTION fingerprint.
+      IF iv_content = `bad`.
+        zcx_abapgit_exception=>raise( 'Injected crypto failure' ).
+      ENDIF.
+      lv_hash = '0123456789012345678901234567890123456789'.
+    END-TEST-INJECTION.
+    DATA lt_meta TYPE STANDARD TABLE OF zabgagt_obj_meta WITH EMPTY KEY.
+    lt_meta = VALUE #( ( obj_type = 'CLAS' obj_name = 'ZCL_TEST' last_git_sha = 'sha_6_source'
+                        last_branch = 'old' last_pulled_at = CONV #( '20261220010000' ) ) ).
+    go_env->insert_test_data( lt_meta ).
+    DATA(lt_files) = VALUE zif_abgagt_conflict_detector=>ty_file_entries(
+      ( obj_type = 'CLAS' obj_name = 'ZCL_TEST' content = `good` )
+      ( obj_type = 'CLAS' obj_name = 'ZCL_SECOND' content = `bad` ) ).
+    TRY.
+        mo_cut->store_pull_metadata( it_files = lt_files iv_branch = 'main' ).
+        cl_abap_unit_assert=>fail( 'Failed metadata batch must not refresh the legacy baseline' ).
+      CATCH zcx_abapgit_exception.
+    ENDTRY.
+    SELECT COUNT( * ) FROM zabgagt_obj_meta INTO @DATA(lv_count).
+    cl_abap_unit_assert=>assert_equals( act = lv_count exp = 1 ).
+    SELECT SINGLE last_git_sha, last_branch, last_pulled_at FROM zabgagt_obj_meta
+      WHERE obj_type = 'CLAS' AND obj_name = 'ZCL_TEST' INTO @DATA(ls_after).
+    cl_abap_unit_assert=>assert_equals( act = ls_after-last_git_sha exp = lt_meta[ 1 ]-last_git_sha ).
+    cl_abap_unit_assert=>assert_equals( act = ls_after-last_branch exp = lt_meta[ 1 ]-last_branch ).
+    cl_abap_unit_assert=>assert_equals( act = ls_after-last_pulled_at exp = lt_meta[ 1 ]-last_pulled_at ).
+    DELETE lt_files INDEX 2.
+    mo_cut->store_pull_metadata( it_files = lt_files iv_branch = 'main' ).
+    SELECT SINGLE last_git_sha, last_branch FROM zabgagt_obj_meta
+      WHERE obj_type = 'CLAS' AND obj_name = 'ZCL_TEST' INTO @DATA(ls_refreshed).
+    cl_abap_unit_assert=>assert_equals( act = ls_refreshed-last_git_sha exp = '0123456789012345678901234567890123456789' ).
+    cl_abap_unit_assert=>assert_equals( act = ls_refreshed-last_branch exp = 'main' ).
   ENDMETHOD.
 
   METHOD same_user_edit_protected.

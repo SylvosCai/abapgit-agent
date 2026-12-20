@@ -59,8 +59,14 @@ CLASS zcl_abgagt_conflict_detector IMPLEMENTATION.
       ENDIF.
 
       IF NOT matches( val = ls_baseline-last_git_sha regex = '[0-9a-fA-F]{40}' ).
+        DATA(lv_baseline_kind) = COND string(
+          WHEN ls_baseline-last_git_sha IS INITIAL THEN 'empty'
+          WHEN ls_baseline-last_git_sha CP 'sha_*' THEN 'legacy fallback'
+          ELSE 'malformed' ).
         zcx_abapgit_exception=>raise(
-          |Untrusted conflict baseline for { ls_file-obj_type } { ls_file-obj_name }; review and rebaseline this object| ).
+          |Untrusted conflict baseline for { ls_file-obj_type } { ls_file-obj_name } ({ lv_baseline_kind }); | &&
+          |cannot verify local edits. No import. | &&
+          |Review Git/SAP; approve file-scoped --conflict-mode ignore.| ).
       ENDIF.
 
       DATA(ls_git_source) = mo_source_compare->prepare(

@@ -134,7 +134,27 @@ VRSD (SAP version management) is only updated when objects are added to transpor
 
 The existing HMAC-SHA1 algorithm, fixed key and metadata schema are retained. Valid fingerprints from earlier successful pulls remain comparable; there is no new hash algorithm or table migration.
 
-Historical `sha_...` length/content fallbacks, empty values and malformed fingerprints cannot establish a trustworthy baseline. Normal conflict-checked pulls abort with an object-specific error, even when current Git and native content match. Review the exact Git/native contents before approving a narrowly scoped successful pull to refresh that object's baseline. Do not clear the table or bulk-fill baselines from current native content.
+Historical `sha_...` length/content fallbacks, empty values and malformed fingerprints cannot establish a trustworthy baseline. They are not a new SHA algorithm version: valid historical HMAC-SHA1 fingerprints remain compatible. Normal conflict-checked pulls abort before import, even when current Git and native content match. The error identifies the stored format as `legacy fallback`, `empty` or `malformed`; it does not claim that a `LOCAL_EDIT` or `SYSTEM_EDIT` occurred.
+
+### Recover an Untrusted Baseline
+
+Example:
+
+```text
+Untrusted conflict baseline for CLAS ZCL_MY_CLASS (legacy fallback); cannot verify local edits. No import. Review Git/SAP; approve file-scoped --conflict-mode ignore.
+```
+
+1. Read the metadata for the named object and compare the selected Git revision with the active SAP source and any class companion files. Do not infer safety from the last pull user or timestamp.
+2. Preserve any SAP edits before proceeding. Only after explicit review and approval, run one recovery for the selected object bundle:
+
+   ```bash
+   abapgit-agent pull --files src/zcl_my_class.clas.abap --conflict-mode ignore
+   ```
+
+   Use the actual repository path. This bypasses content conflict checks for the selected bundle and can overwrite SAP edits; it does not bypass source guards or activation.
+3. Confirm successful import/activation, then verify that the named object's `LAST_GIT_SHA` is a valid 40-hex fingerprint. Metadata is refreshed only after a successful pull; failed or cancelled pulls do not establish a new baseline. Return to normal conflict checking for subsequent pulls.
+
+Do not clear the table, bulk-fill baselines from current native content or set a permanent global ignore policy to migrate old values. `upgrade --match` also uses normal pull and does not bypass an untrusted baseline. Its CLI/API version warning is separate from this conflict-protection error; updating the health version label alone does not verify the whole backend.
 
 Git and native serialization are compared with object-specific source policy. For simple elementary CHAR DTEL files containing only DD04V, typed comparison preserves meaningful fields and accounts for omitted default OUTPUTLEN, field ordering, technical change timestamps and the unrecognized PARAMID element that abapGit discards. Explicit nondefault OUTPUTLEN and the actual MEMORYID field remain protected. Unknown fields, duplicate fields, overflow, domain/conversion-exit definitions, translations, longtexts and other business nodes stay exact rather than being discarded.
 
