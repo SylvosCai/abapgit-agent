@@ -2,6 +2,34 @@
 title: Release Notes
 ---
 
+## v1.25.0
+
+### New Features
+
+- Read persisted SLG1 application logs without SAP GUI.
+- Filter logs by object, subobject, user, and date/time.
+- Retrieve exact logs with pagination and JSON output.
+
+### Bug Fixes
+
+- Reject weak conflict fingerprints to protect genuine edits.
+- Normalize supported DTEL XML for accurate conflict comparisons.
+
+### Improvements
+
+- Add severity icons and terminal-width-aware message wrapping.
+- Simplify log identifiers, severity labels, and timestamp placement.
+
+### Documentation
+
+- Document object and command support.
+- Describe the spec-first command development workflow.
+
+---
+
+---
+
+
 ## v1.24.4
 
 ### Bug Fixes
