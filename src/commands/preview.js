@@ -71,7 +71,7 @@ Examples:
     const compactOutput = args.includes('--compact');
     const jsonOutput = args.includes('--json');
 
-    console.log(`\n  Previewing ${objects.length} object(s)`);
+    if (!jsonOutput) console.log(`\n  Previewing ${objects.length} object(s)`);
 
     const config = loadConfig();
     const http = new AbapHttp(config);

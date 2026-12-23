@@ -77,6 +77,10 @@ Commands:
   customize <table> --set <field>=<value> [<field>=<value> ...] [--transport <TRKORR>] [--no-transport] [--json]
     Write a row (insert-or-update) into a SAP customizing table (delivery class C or E).
 
+  operation <subcommand> [options]
+    Find recorded changes, inspect snapshots and recover data; clean up expired recovery data.
+    Subcommands: list, show, recover, housekeeping. Requires operation protocol 2 backend.
+
   so10 <subcommand> [options]
     Manage SAPscript standard texts with Git-managed ITF files.
     Subcommands: list, import, read, create, update, copy, drop, transport
@@ -200,6 +204,7 @@ Examples:
   abapgit-agent preview --objects SFLIGHT                    # Preview table data
   abapgit-agent where --objects ZCL_MY_CLASS                 # Find where class is used
   abapgit-agent customize ZAPP_CONFIG --set KEY=X VALUE=Y --no-transport  # Write customizing entry
+  abapgit-agent operation show --id <operation-id>            # Inspect a recorded change
   abapgit-agent so10 list --prefix ZAPP_ --language EN        # List standard-text headers
   abapgit-agent so10 read ZAPP_NOTICE --language EN          # Read a standard text
   abapgit-agent so10 import --prefix ZAPP_ --language EN --dry-run  # Preview Git import

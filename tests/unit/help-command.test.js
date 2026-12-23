@@ -49,6 +49,8 @@ describe('Help Command', () => {
     const listed = [...section.matchAll(/^  ([a-z][a-z0-9-]*)(?:\s|$)/gm)].map(match => match[1]);
     expect([...new Set(listed)].sort()).toEqual(Object.keys(commands).sort());
     expect(section).toContain('Subcommands: list, import, read, create, update, copy, drop, transport');
+    expect(section).toContain('Subcommands: list, show, recover, housekeeping. Requires operation protocol 2 backend.');
+    expect(section).not.toMatch(/prepared operations|Subcommands: show, commit, restore|operation protocol 1/);
   });
 
   test('includes safe SO10 examples in the Examples section', async () => {

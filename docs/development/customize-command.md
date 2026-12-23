@@ -1,6 +1,6 @@
 ---
 layout: default
-title: customize - Write Customizing Table Entries
+title: customize - Record Customizing Table Changes
 nav_order: 22
 parent: Development Commands
 ---
@@ -9,190 +9,134 @@ parent: Development Commands
 
 ## Overview
 
-Write a single row (insert or update) into a SAP customizing table directly from the command line. No SAP GUI required.
+Insert, replace or delete customizing table entries and save their recovery snapshot **in the same transaction**. The command returns the recorded operation ID after applying the change. There is no separate prepare, approval or commit step.
 
-Customizing tables are tables with delivery class `C` (Customer Customizing) or `E` (System Settings). They store customer-specific configuration — feature flags, default values, integration settings, etc. Unlike ABAP code objects, these entries are **not managed by abapGit** — they are written directly with `MODIFY` and optionally recorded on a customizing transport request.
+Eligible tables are active transparent tables with delivery class `C` or `E`. Their entries are not managed by abapGit. This command performs direct table maintenance, not business APIs or SM30 events; do not use it for changes requiring those effects. SAP authorization, client-change policy and transport rules remain mandatory.
 
----
+Shared defaults are 90-day recovery retention, at most 100 entries and a 1 MiB complete payload. No per-table registration is required.
 
 ## Usage
 
 ```bash
-# Write an entry — transport resolved from .abapGitAgent config (same as pull)
-abapgit-agent customize ZTABLE_CONFIG --set KEY=MYAPP VALUE=active
-
-# Explicit transport override
+# Insert or replace one complete row
 abapgit-agent customize ZTABLE_CONFIG --set KEY=MYAPP VALUE=active --transport DEVK900001
 
-# Skip transport recording (local package or intentional bypass)
-abapgit-agent customize ZTABLE_CONFIG --set KEY=MYAPP VALUE=active --no-transport
+# Delete one entry, after confirmation in the normal conversation
+abapgit-agent customize ZTABLE_CONFIG --delete --key KEY=MYAPP --no-transport \
+  --description "Remove obsolete setting" --notes "Confirmed this exact key"
 
-# Multiple field=value pairs in one call
-abapgit-agent customize ZTABLE_CONFIG --set CODE=001 DESCRIPTION=enabled STATUS=A
+# Delete a bounded batch
+abapgit-agent customize ZTABLE_CONFIG --delete --keys-file keys.json --no-transport --json
 
-# JSON output (for scripting)
-abapgit-agent customize ZTABLE_CONFIG --set KEY=MYAPP VALUE=active --no-transport --json
+# Recover an incorrect deletion directly
+abapgit-agent operation recover --id <operation-id> --no-transport
 ```
-
----
 
 ## Parameters
 
 | Parameter | Required | Description |
 |-----------|----------|-------------|
-| `<table>` | Yes | Name of the customizing table (delivery class `C` or `E`) |
-| `--set <field=value> ...` | Yes | One or more `field=value` pairs to write. Field names are uppercased automatically. |
-| `--transport <TRKORR>` | No | Explicit transport request number. Must be an open customizing request (`TRFUNCTION='W'`). |
-| `--no-transport` | No | Bypass transport recording. Write directly without recording on any transport. |
-| `--json` | No | Output raw JSON response. |
+| `<table>` | Yes | Active transparent delivery-class C/E table. |
+| `--set <field=value> ...` | Set mode | Complete non-client primary key and fields to write. Omitted non-key fields become initial. |
+| `--delete` | Delete mode | Delete exactly the keys supplied with `--key` or `--keys-file`. |
+| `--key <field=value> ...` | Single deletion | Complete non-client primary key. |
+| `--keys-file <path>` | Batch deletion | UTF-8 JSON array of complete key objects with string values. |
+| `--transport <TRKORR>`, `-t` | No | Existing open customizing request/task with an owned modifiable task. |
+| `--no-transport` | No | Explicit local change where SAP policy permits it. |
+| `--description <text>` | No | Single-line label, at most 200 characters; retained in history. |
+| `--notes <text>` | No | At most 2000 characters; retained with the snapshot and disclosed only by explicit full preview. |
+| `--json` | No | One structured response; failures exit nonzero. |
+| `--help`, `-h` | No | Help without configuration or SAP access. |
 
-### Transport Resolution Priority
+Use exactly one of `--set` or `--delete`. Use exactly one of `--key` or `--keys-file` for deletion. Missing values, unknown flags, duplicate fields/keys, wildcards and SQL filters are rejected. No `--yes`, `--force` or review flag exists.
 
-Same priority order as the `pull` command:
+### Transport resolution
 
-| Priority | Source |
-|----------|--------|
-| 1 | CLI `--transport <TRKORR>` |
-| 2 | `transport` field in `.abapGitAgent` |
-| 3 | `ABAP_TRANSPORT` environment variable |
-| 4 | Interactive picker (TTY) or transport hook (AI/CI) — filtered to customizing requests |
-| 5 | `--no-transport` (explicit bypass) |
+Priority: explicit CLI number, `.abapGitAgent` configuration, `ABAP_TRANSPORT`, then the existing-only customizing picker/hook. `--no-transport` disables selection and conflicts with `--transport`.
 
-If the table is in a **local package** (package name starts with `$`) or the package's `KORRFLAG` is not set, no transport is required and the entry is written directly.
-
-If the table is in a **transportable package** and no transport is provided, the command errors with a message asking you to supply `--transport` or `--no-transport`.
-
----
+Local packages or packages without transport recording do not require a transport. Transportable tables require a suitable request/task or an explicitly permitted local mode. Automatic-recording client policy cannot be bypassed with local mode. The command never creates tasks implicitly or records the whole table instead of the selected keys.
 
 ## Output
 
-### Success (with transport)
-
+```text
+✅ APPLIED and recorded: 8ce3444a-0207-4b38-985f-04c22db1f133
+   Table: ZTABLE_CONFIG  Operation: delete  Items: 2
+   Inspect: abapgit-agent operation show --id 8ce3444a-0207-4b38-985f-04c22db1f133 --preview
+   Recover: abapgit-agent operation recover --id 8ce3444a-0207-4b38-985f-04c22db1f133
 ```
-✅ Customizing entry written to ZTABLE_CONFIG
-   Action:    MODIFIED
-   Transport: DEVK900001 (recorded)
-   Customizing entry MODIFIED in ZTABLE_CONFIG and recorded on transport DEVK900001
-```
-
-### Success (local package / no transport needed)
-
-```
-✅ Customizing entry written to ZTABLE_CONFIG
-   Action:    MODIFIED
-   Transport: none (delivery class C)
-   Customizing entry MODIFIED in ZTABLE_CONFIG
-```
-
-### JSON output (`--json`)
 
 ```json
 {
-  "success": "X",
-  "command": "Customize",
-  "message": "Customizing entry MODIFIED in ZTABLE_CONFIG",
-  "error": "",
-  "table_name": "ZTABLE_CONFIG",
-  "action": "MODIFIED",
-  "transport": "",
-  "delivery_class": "C"
+  "success": true,
+  "command": "customize",
+  "operation": "delete",
+  "operation_id": "8ce3444a-0207-4b38-985f-04c22db1f133",
+  "status": "APPLIED",
+  "target_kind": "TABU",
+  "target_name": "ZTABLE_CONFIG",
+  "target_summary": "ZTABLE_CONFIG: 2 exact rows",
+  "item_count": 2,
+  "backup_state": "AVAILABLE",
+  "recovery_policy": { "mode": "days", "days": 90 }
 }
 ```
 
----
+Ordinary output excludes before/after rows and detailed notes. `APPLIED` means the change and snapshot committed together. A lost or malformed response after the POST reports `UNCERTAIN`; a timeout does not prove rollback. Inspect the returned ID before retrying. If no ID was received, first list `operation list --object-type TABU --object-name <table>` and inspect the relevant record. The CLI does not automatically repeat the change. Failures before the POST and definite backend rejections are not marked uncertain.
 
 ## Validation
 
-The command validates the following before writing:
+| Check | Error |
+|-------|-------|
+| Backend lacks direct-record protocol 2 | `UNSUPPORTED_OPERATION` before any customize POST |
+| Missing/inactive/non-C/E table, unsupported fields or unsafe SQL NULL capture | `UNSUPPORTED_OPERATION` |
+| Malformed shared retention settings | `INVALID_CONFIGURATION` |
+| Insufficient rights or closed client/system | `NOT_AUTHORIZED` |
+| Incomplete/duplicate keys, unknown fields, non-key deletion fields or invalid typed values | `INVALID_REQUEST` |
+| Missing deletion row | `NOT_FOUND`; no silent reduction of the batch |
+| Count/byte bounds exceeded | `BATCH_LIMIT_EXCEEDED`; no separate chunk commits |
+| Incompatible schema, corrupt snapshot or changed selected state | `SCHEMA_CHANGED`, `INTEGRITY_ERROR`, `STALE` |
+| Invalid request/task or failed exact-key recording | `TRANSPORT_ERROR` |
+| Target or journal write fails | `EXECUTION_ERROR`; rollback before commit |
 
-| Check | Error Message |
-|-------|---------------|
-| Table not in data dictionary | `Table <X> not found in ABAP data dictionary` |
-| Delivery class is not `C` or `E` | `Table <X> is not a customizing table (delivery class: <X>)` |
-| Table in transportable package, no transport | `Table <X> is in a transportable package. Provide --transport <TRKORR> or use --no-transport.` |
-| Transport not found | `Transport <T> not found` |
-| Transport already released | `Transport <T> is already released (not modifiable)` |
-| Transport is a workbench request (`TRFUNCTION='K'`) | `Transport <T> is a workbench request. Customizing entries require a customizing transport.` |
-| Field does not exist in table | `Field <F> does not exist in table <X>` |
-| Date field with wrong format | `Field <F> has type D (date, format YYYYMMDD), cannot assign '<V>'` |
-| Time field with wrong format | `Field <F> has type T (time, format HHMMSS), cannot assign '<V>'` |
-| Numeric char field with non-digits | `Field <F> has type N (numeric char), value must contain only digits` |
-| Integer field with non-integer | `Field <F> has type I (integer), value must be a whole number` |
-| Hex field with invalid hex string | `Field <F> has type X (hex), value must be even-length hexadecimal (e.g., 1A2B)` |
-| MODIFY fails | `Failed to write to table <X> (sy-subrc: <N>)` |
-
----
+SAP supplies the client field; never include MANDT or another managed client field. Preserve string values, leading zeros and trailing blanks. The backend validates DDIC conversions and full-row round trips; floating/deep fields and non-character-like keys need a supported lossless adapter.
 
 ## Transport Types
 
-The `customize` command requires a **customizing** transport request, not a workbench request.
-
-| Request Type | `TRFUNCTION` | Used for |
-|---|---|---|
-| Workbench | `K` | ABAP code — classes, programs, function modules |
-| **Customizing** | `W` | **Customizing table entries, IMG settings** |
-
-If you don't have a customizing transport yet, create one:
-
-```bash
-abapgit-agent transport create --description "My config changes" --type customizing
-```
-
-Then use that number with `--transport` or add it to `.abapGitAgent` as the `transport` value.
-
----
+Customizing uses request type `W` with an existing owned modifiable `Q` task in the current client; workbench requests are not accepted. A recovery resolves a new request/task or permitted local mode, never implicitly reuses the original request. No task creation or release is part of this command.
 
 ## Examples
 
-### Typical use case — set a configuration flag
-
-```bash
-# Write one entry (transport from .abapGitAgent config)
-abapgit-agent customize ZAPP_CONFIG --set CONFIG_KEY=ENABLE_FEATURE CONFIG_VALUE=X
-
-# Write with explicit transport
-abapgit-agent customize ZAPP_CONFIG --set CONFIG_KEY=ENABLE_FEATURE CONFIG_VALUE=X --transport DEVK900123
+```json
+[
+  { "KEY": "FEATURE_A" },
+  { "KEY": "FEATURE_B" }
+]
 ```
 
-### CI/CD pipeline — no-transport write
+Before deleting, inspect the exact current rows with the existing `preview` command and obtain the person's confirmation in the normal conversation. The CLI does not persist an approval workflow or independently prove human intent.
 
 ```bash
-# Automated setup in dev/test system (local package, no transport needed)
-abapgit-agent customize ZAPP_CONFIG --set ENV=DEV DEBUG=X --no-transport
+abapgit-agent operation list --object-type TABU --object-name ZTABLE_CONFIG
+abapgit-agent operation show --id <operation-id> --preview
+abapgit-agent operation recover --id <operation-id> --items 1 --no-transport
+abapgit-agent preview --objects ZTABLE_CONFIG
 ```
-
-### Scripting with JSON output
-
-```bash
-result=$(abapgit-agent customize ZAPP_CONFIG --set KEY=VAL --no-transport --json)
-action=$(echo "$result" | jq -r '.action')
-echo "Action: $action"   # MODIFIED
-```
-
-### Verify the result
-
-```bash
-# Preview table data after writing
-abapgit-agent preview --objects ZAPP_CONFIG
-```
-
----
 
 ## Notes
 
-- **Insert or update:** Uses `MODIFY` — if a row with the same key already exists, it is updated; otherwise it is inserted.
-- **Single row per call:** Each invocation writes exactly one row. For bulk inserts, run the command multiple times.
-- **MANDT:** The client field (`MANDT`) is set automatically by the system — do not include it in `--set`.
-- **No delete:** This command does not support deleting rows. Use SM30 or a custom ABAP program for deletion.
-- **Delivery class:** Only tables with delivery class `C` (Customer Customizing) or `E` (System Settings) are accepted. Tables with class `A`, `L`, `S`, `W`, or `G` are rejected.
-
----
+- **Set semantics:** insert if absent; otherwise replace the complete row. Unspecified non-key fields become initial.
+- **Atomicity:** capture full before/after state, revalidate under native protection, apply selected rows and exact CTS keys, and save the journal outcome in one transaction. Any selected conflict aborts the whole batch.
+- **Recovery:** deleted rows are reinserted only if their keys remain absent. Set recovery requires current state to equal the recorded after-state. No overwrite, arbitrary replacement rows or undo chain.
+- **Identity:** history targets table contents (`TABU`), not the table definition (`TABL`). External IDs remain hyphenated C36; storage uses a binary UUID.
+- **Repeat recovery:** already recovered items are skipped. Recovery updates the original record's recovered-item receipt, without another operation or a new retention deadline.
+- **Annotations:** description remains in history. Detailed notes live only in the intact eligible snapshot and are excluded from ordinary/list output.
+- **Retention:** default 90 days from the original commit. Existing SAP `TVARVC` parameter `ZABGAGT_RECOVERY_DAYS` (`TYPE=P`, `NUMB=0000`) accepts 1–36500 days or `UNTIL_ADMIN_PURGE`. Later settings do not shorten existing records. Housekeeping purges expired snapshots, not target rows or history. Normal SAP backups may retain older copies.
 
 ## Related Commands
 
 | Command | Purpose |
 |---------|---------|
-| [`transport create --type customizing`](transport-command.md) | Create a customizing transport request |
-| [`transport list`](transport-command.md) | List your open transport requests |
-| [`preview`](preview-command.md) | Preview table contents after writing |
-| [`pull`](pull-command.md) | Activate ABAP code objects |
+| [operation](operation-command.md) | Find, inspect and directly recover recorded changes |
+| [preview](../explore/preview-command.md) | Read current table contents |
+| [transport](transport-command.md) | Manage transport requests separately |
+| [pull](pull-command.md) | Activate ABAP code objects |

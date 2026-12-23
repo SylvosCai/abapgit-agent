@@ -120,6 +120,18 @@ With prerequisites already available, `npm run test:cmd:syntax -- --no-setup` ru
 
 Command verifiers receive `verify(stdout, { exitCode, stderr })` on both zero and nonzero exits. RAP negatives require exit 1 **and** the intended structured diagnostic, so an authentication failure or crash cannot count as a successful negative test. Older one-argument verifiers remain supported. Setup, verification, and cleanup failures fail the case; demo mode runs the same hooks.
 
+### Customize recovery lifecycle
+
+```bash
+npm run test:customize
+```
+
+Requires the installed recovery/customize backend, the `ZABGAGT_CUS_TST` fixture from the customize test repository, appropriate SAP table/client authorizations and shared recovery defaults. No per-table policy entry is required. Fixture installation is a separate setup step; the command runner verifies its exact client/key/value schema before any row changes. It does not import/drop tables, change shared SAP settings or create transports.
+
+Nine cases cover atomic direct recording, complete snapshots, direct and repeated recovery, set-update recovery, recreated-key conflicts, metadata/notes privacy, batch subset recovery, all-or-none recovery conflicts, invalid input and finally cleanup. Each run uses fresh owned keys and an isolated local configuration. Cleanup is exercised as a test case from `finally`, even if an earlier case is interrupted. It deletes only the run's own keys through direct recording and verifies absence; unrelated rows and journals remain untouched. Failed cleanup reports the owned keys and fails the suite. Failed previews cannot count as missing rows. These tests write fixture data when explicitly run; they never use prepare/commit/review flags or change approval settings.
+
+`tests/unit/customize-runner.test.js` verifies orchestration with simulated processes only. It is not native SAP or independent human-confirmation evidence. Command integration tests use `--no-transport` exclusively and do not look up transports or test CTS; CTS coverage belongs in separate backend tests.
+
 ### SLG1 read-only command tests
 
 ```bash

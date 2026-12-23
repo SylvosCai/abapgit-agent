@@ -250,6 +250,21 @@ describe('Preview Command - CLI Output Format', () => {
     console.error = originalConsoleError;
   });
 
+  test('JSON output contains only the response, without progress text', async () => {
+    const previewCommand = require('../../src/commands/preview');
+    const result = { SUCCESS: true, OBJECTS: [{ NAME: 'ZABGAGT_CPOL', ROWS: '[]' }] };
+    const context = {
+      loadConfig: jest.fn(() => ({})),
+      AbapHttp: jest.fn().mockImplementation(() => ({
+        fetchCsrfToken: jest.fn().mockResolvedValue('token'),
+        post: jest.fn().mockResolvedValue(result)
+      }))
+    };
+    await previewCommand.execute(['--objects', 'ZABGAGT_CPOL', '--json'], context);
+    expect(consoleOutput).toHaveLength(1);
+    expect(JSON.parse(consoleOutput.join('\n'))).toEqual(result);
+  });
+
   test('output matches spec format for table preview', async () => {
     const previewCommand = require('../../src/commands/preview');
 

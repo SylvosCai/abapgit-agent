@@ -43,7 +43,8 @@ See [Object Types and Command Support](reference/object-command-support.md) for 
 | [debug](development/debug-command.md) | ✅ | Interactive ABAP debugger via ADT REST API |
 | [run](development/run-command.md) | ✅ | Execute ABAP program (`--program`) or class implementing `IF_OO_ADT_CLASSRUN` (`--class`) |
 | [transport](development/transport-command.md) | ✅ | List, create, check, and release SAP transport requests |
-| [customize](development/customize-command.md) | ✅ | Write a row to a SAP customizing table (delivery class C/E) |
+| [customize](development/customize-command.md) | ✅ | Apply and record recoverable set/delete changes to SAP customizing entries (delivery class C/E) |
+| [operation](development/operation-command.md) | ✅ | Find recorded changes, inspect snapshots and recover directly; manage housekeeping |
 | [so10](development/so10-command.md) | ✅ | Manage SAPscript standard texts (SO10) |
 | [hana](development/hana-command.md) | ✅ | Manage HANA repository views (`view deploy/import/list/drop/preview`), query the HANA catalog (`schema list/tables/fields`), and preview raw tables (`table preview`) |
 | [status](utility/status-command.md) | ✅ | Status check - verify config and repo existence |
@@ -183,9 +184,18 @@ abapgit-agent status
 # Verify ABAP connection
 abapgit-agent health
 
-# Write a row to a SAP customizing table (delivery class C/E)
+# Prepare customizing changes; target entries are not yet changed
 abapgit-agent customize ZAPP_CONFIG --set CONFIG_KEY=FEATURE_X CONFIG_VALUE=X --no-transport
-abapgit-agent customize ZAPP_CONFIG --set KEY=MYAPP VALUE=active --transport DEVK900001
+abapgit-agent customize ZAPP_CONFIG --delete --key CONFIG_KEY=FEATURE_X --no-transport
+
+# Find historical operations by object type and name without remembering their IDs
+abapgit-agent operation list --object-type TABU --object-name ZAPP_CONFIG
+
+# Inspect the recorded snapshot explicitly
+abapgit-agent operation show --id <operation-id> --preview
+
+# Recover directly on the original ID, without another commit step
+abapgit-agent operation recover --id <operation-id> --no-transport
 
 # Manage HANA repository views (.attributeview / .calculationview)
 abapgit-agent hana view list   --package com.example.myapp

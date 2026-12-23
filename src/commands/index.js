@@ -37,6 +37,7 @@ module.exports = {
   lint:      require('./lint'),
   drop:      require('./drop'),
   customize: require('./customize'),
+  operation: require('./operation'),
   so10:      require('./so10'),
   exclude:   require('./exclude'),
   hana:      require('./hana')
