@@ -394,6 +394,17 @@ CLASS ltcl_agent DEFINITION FOR TESTING DURATION SHORT RISK LEVEL HARMLESS.
     METHODS test_pull_transport        FOR TESTING RAISING zcx_abapgit_exception.
     METHODS test_pull_conflict_ignored FOR TESTING RAISING zcx_abapgit_exception.
     METHODS test_file_policy_delegation FOR TESTING RAISING zcx_abapgit_exception.
+    METHODS partial_meta_success FOR TESTING RAISING zcx_abapgit_exception.
+    METHODS partial_meta_ambiguous FOR TESTING RAISING zcx_abapgit_exception.
+    METHODS partial_meta_failed_only FOR TESTING RAISING zcx_abapgit_exception.
+    METHODS partial_meta_unknown FOR TESTING RAISING zcx_abapgit_exception.
+    METHODS full_meta_success FOR TESTING RAISING zcx_abapgit_exception.
+    METHODS intf_source_precedence FOR TESTING RAISING zcx_abapgit_exception.
+    METHODS check_metadata_checkpoint
+      IMPORTING it_messages TYPE zif_abapgit_log=>ty_log_outs
+                iv_expected_count TYPE i
+                iv_status TYPE sy-msgty DEFAULT 'E'
+      RAISING zcx_abapgit_exception.
 
     " --- RTTI alias parameter detection ---
     METHODS test_rtti_alias_filter_param FOR TESTING.
@@ -1022,6 +1033,120 @@ CLASS ltcl_agent IMPLEMENTATION.
     cl_abap_unit_assert=>assert_equals(
       act = lo_spy->mt_stored_files[ 1 ]-local_content exp = '<tabl local/>'
       msg = 'local_content must be populated from the local XML file' ).
+  ENDMETHOD.
+
+  METHOD partial_meta_success.
+    check_metadata_checkpoint( iv_expected_count = 1 it_messages = VALUE #(
+      ( type = 'S' obj_type = 'INTF' obj_name = 'ZIF_CHECKPOINT' text = 'Activated' )
+      ( type = 'E' obj_type = 'CLAS' obj_name = 'ZCL_CHECKPOINT' text = 'Activation failed' ) ) ).
+  ENDMETHOD.
+
+  METHOD partial_meta_ambiguous.
+    check_metadata_checkpoint( iv_expected_count = 0 it_messages = VALUE #(
+      ( type = 'S' obj_type = 'INTF' obj_name = 'ZIF_CHECKPOINT' )
+      ( type = 'E' obj_type = 'INTF' obj_name = 'ZIF_CHECKPOINT' )
+      ( type = 'S' obj_type = 'CLAS' obj_name = 'ZCL_CHECKPOINT' )
+      ( type = 'A' obj_type = 'CLAS' obj_name = 'ZCL_CHECKPOINT' ) ) ).
+  ENDMETHOD.
+
+  METHOD partial_meta_failed_only.
+    check_metadata_checkpoint( iv_expected_count = 0 it_messages = VALUE #(
+      ( type = 'E' obj_type = 'CLAS' obj_name = 'ZCL_CHECKPOINT' ) ) ).
+  ENDMETHOD.
+
+  METHOD partial_meta_unknown.
+    check_metadata_checkpoint( iv_expected_count = 0 it_messages = VALUE #(
+      ( type = 'E' obj_type = 'CLAS' obj_name = 'ZCL_CHECKPOINT' )
+      ( type = 'S' obj_type = 'INTF' obj_name = 'ZIF_NOT_IN_GIT' )
+      ( type = 'S' obj_type = 'INTF' )
+      ( type = 'S' obj_name = 'ZIF_CHECKPOINT' )
+      ( type = 'S' ) ) ).
+  ENDMETHOD.
+
+  METHOD full_meta_success.
+    " No success identities are required on the unchanged full-success path.
+    check_metadata_checkpoint( iv_expected_count = 4 iv_status = 'S' it_messages = VALUE #( ) ).
+  ENDMETHOD.
+
+  METHOD check_metadata_checkpoint.
+    DATA(lo_repo) = NEW ltcl_repo_spy( ).
+    lo_repo->mo_log = NEW ltcl_log_double( ).
+    lo_repo->mo_log->mv_status = iv_status.
+    lo_repo->mo_log->mt_messages = it_messages.
+    DATA(lv_intf_source) = |INTERFACE zif_checkpoint PUBLIC. ENDINTERFACE.{ cl_abap_char_utilities=>newline }|.
+    lo_repo->mt_remote = VALUE #(
+      ( path = '/src/' filename = 'zif_checkpoint.intf.abap'
+        data = cl_abap_codepage=>convert_to( lv_intf_source ) )
+      ( path = '/src/' filename = 'zcl_checkpoint.clas.abap'
+        data = cl_abap_codepage=>convert_to( `failed class source` ) )
+      ( path = '/src/' filename = 'zif_checkpoint.clas.abap'
+        data = cl_abap_codepage=>convert_to( `same name, different type` ) )
+      ( path = '/src/' filename = 'zif_unreported.intf.abap'
+        data = cl_abap_codepage=>convert_to( `unreported interface source` ) ) ).
+    DATA(lo_spy) = NEW ltcl_det_spy( ).
+    DATA(ls_result) = NEW zcl_abgagt_agent( io_repo = lo_repo io_conflict_detector = lo_spy
+      )->zif_abgagt_agent~pull( iv_url = 'https://example.com/repo.git' iv_branch = 'test/checkpoint' ).
+
+    cl_abap_unit_assert=>assert_true( lo_repo->mv_deserialize_called ).
+    cl_abap_unit_assert=>assert_equals( act = ls_result-success exp = xsdbool( iv_status = 'S' ) ).
+    cl_abap_unit_assert=>assert_equals( act = lines( lo_spy->mt_stored_files ) exp = iv_expected_count ).
+    cl_abap_unit_assert=>assert_equals( act = lo_spy->mv_store_called exp = xsdbool( iv_expected_count > 0 ) ).
+    IF iv_expected_count > 0.
+      cl_abap_unit_assert=>assert_equals( act = lo_spy->mv_stored_branch exp = 'test/checkpoint' ).
+      cl_abap_unit_assert=>assert_equals(
+        act = lo_spy->mt_stored_files[ obj_type = 'INTF' obj_name = 'ZIF_CHECKPOINT' ]-content
+        exp = lv_intf_source ).
+    ENDIF.
+    IF iv_status = 'E'.
+      cl_abap_unit_assert=>assert_equals( act = ls_result-message exp = 'Pull completed with errors' ).
+      cl_abap_unit_assert=>assert_initial( ls_result-local_xml_files ).
+      cl_abap_unit_assert=>assert_not_initial( ls_result-failed_objects ).
+      cl_abap_unit_assert=>assert_equals( act = ls_result-log_messages
+        exp = VALUE zif_abgagt_agent=>ty_object_list( FOR ls_message IN it_messages
+          ( type = ls_message-type id = ls_message-id number = ls_message-number text = ls_message-text
+            obj_type = ls_message-obj_type obj_name = ls_message-obj_name ) ) ).
+    ELSE.
+      cl_abap_unit_assert=>assert_true( xsdbool( line_exists(
+        lo_spy->mt_stored_files[ obj_type = 'CLAS' obj_name = 'ZCL_CHECKPOINT' ] ) ) ).
+      cl_abap_unit_assert=>assert_true( xsdbool( line_exists(
+        lo_spy->mt_stored_files[ obj_type = 'CLAS' obj_name = 'ZIF_CHECKPOINT' ] ) ) ).
+      cl_abap_unit_assert=>assert_true( xsdbool( line_exists(
+        lo_spy->mt_stored_files[ obj_type = 'INTF' obj_name = 'ZIF_UNREPORTED' ] ) ) ).
+    ENDIF.
+  ENDMETHOD.
+
+  METHOD intf_source_precedence.
+    DATA(lv_git_source) = |INTERFACE zif_checkpoint PUBLIC. ENDINTERFACE.{ cl_abap_char_utilities=>newline }|.
+    DATA(lv_local_source) = `INTERFACE zif_checkpoint PUBLIC. ENDINTERFACE.`.
+    DO 2 TIMES.
+      DATA(lo_repo) = NEW ltcl_repo_spy( ).
+      lo_repo->mo_log = NEW ltcl_log_double( ).
+      lo_repo->mo_log->mv_status = zif_abapgit_log=>c_status-ok.
+      lo_repo->mt_remote = VALUE #(
+        ( path = '/src/' filename = 'zif_checkpoint.intf.xml'
+          data = cl_abap_codepage=>convert_to( `<interface metadata/>` ) )
+        ( path = '/src/' filename = 'zif_checkpoint.intf.abap'
+          data = cl_abap_codepage=>convert_to( lv_git_source ) ) ).
+      lo_repo->mt_local = VALUE #(
+        ( item-obj_type = 'INTF' item-obj_name = 'ZIF_CHECKPOINT'
+          file-filename = 'zif_checkpoint.intf.xml'
+          file-data = cl_abap_codepage=>convert_to( `<native metadata/>` ) )
+        ( item-obj_type = 'INTF' item-obj_name = 'ZIF_CHECKPOINT'
+          file-filename = 'zif_checkpoint.intf.abap'
+          file-data = cl_abap_codepage=>convert_to( lv_local_source ) ) ).
+      IF sy-index = 2.
+        " Source must win both when inserted before XML and when replacing XML.
+        SORT lo_repo->mt_remote BY filename.
+        SORT lo_repo->mt_local BY file-filename.
+      ENDIF.
+      DATA(lo_spy) = NEW ltcl_det_spy( ).
+      NEW zcl_abgagt_agent( io_repo = lo_repo io_conflict_detector = lo_spy
+        )->zif_abgagt_agent~pull( iv_url = 'https://example.com/repo.git' ).
+      cl_abap_unit_assert=>assert_equals( act = lines( lo_spy->mt_stored_files ) exp = 1 ).
+      cl_abap_unit_assert=>assert_equals( act = lo_spy->mt_stored_files[ 1 ]-obj_type exp = 'INTF' ).
+      cl_abap_unit_assert=>assert_equals( act = lo_spy->mt_stored_files[ 1 ]-content exp = lv_git_source ).
+      cl_abap_unit_assert=>assert_equals( act = lo_spy->mt_stored_files[ 1 ]-local_content exp = lv_local_source ).
+    ENDDO.
   ENDMETHOD.
 
   METHOD test_file_policy_delegation.

@@ -89,7 +89,7 @@ skips all registration/activation steps — adding only a few seconds overhead.
 | SO10 | `npm run test:so10` | Standard text lifecycle and optional cross-client COPY | — (clone-only repo; no ABAP package) |
 | Pull workflow | `npm run test:pull` | Git ref switching (tags/branches) | `$ABGAGT_PULL_TEST` |
 | Full pull | `npm run test:full-pull` | Pull without `--files` | `$ABGAGT_PULL_TEST` |
-| Conflict detection | `npm run test:conflict` | Conflict abort / ignore modes | `$ABGAGT_PULL_TEST` |
+| Conflict detection | `npm run test:conflict` | Six real pull conflict scenarios and finally cleanup | `$ABGABT_PULL_TEST` |
 | Sync-XML | `npm run test:sync-xml` | `--sync-xml` flag end-to-end | `$ABGAGT_PULL_TEST` |
 | XML-only | `npm run test:xml-only` | TABL/DTEL/TTYP via `.xml` files | `$ABGAGT_PULL_TEST` |
 | Drop | `npm run test:drop` | `drop` command per object type | `$ABGAGT_DROP_TEST` |
@@ -103,6 +103,16 @@ skips all registration/activation steps — adding only a few seconds overhead.
 | Debug | `npm run test:debug` | Breakpoint management (ADT) | `$ABGAGT_DEBUG_TEST` |
 | HANA | `npm run test:hana` | `hana view/schema/table` commands against a real HANA tenant | — (HANA-only repo; no ABAP package) |
 | DTEL SCRLEN | `npm run test:dtel-scrlen` | `pull` correctly fails (exit 1, ❌) and surfaces the cause when a DTEL's SCRTEXT exceeds its SCRLEN | `$ABGABT_PULL_TEST` (uses fixture branch `test/dtel-scrlen` of `abgagt-pull-test`) |
+
+### Conflict command fixtures
+
+`tests/integration/conflict-runner.js` reuses `testRepos.pull` and the existing pull repository. Install the dedicated `ZCL_ABGAGT_CF_STATE`, `ZIF_ABGAGT_CF_STATE`, `ZABGAGT_CF_STATE` and `ZCL_ABGAGT_CF_EDIT` fixtures before execution. The configured fixture package is `$ABGABT_PULL_TEST`; the runner verifies exact object/package identities and the three-field table schema before changing anything.
+
+The repository must provide `test/conflict-command-base`, `test/conflict-command-git` and `test/conflict-command-partial`. The partial ref deliberately references a missing type in the class while changing the interface; it must produce a real interface-success/class-failure import, not an all-object preflight rejection. SAP retains the attempted failed-class source: the test asserts that a normal repair reports `SYSTEM_EDIT` only for that class without changing either checkpoint, then explicitly replaces only the owned failed class and verifies a clean normal pull.
+
+Six scenarios verify unchanged source/canonical XML, Git-only changes, SAP-only changes, changes on both sides, explicit owned-fixture ignore, and partial-success checkpoints. Assertions inspect structured CLI results, actual active source and read-only `ZABGAGT_OBJ_META` entries. Unknown or failed previews cannot count as absence. The final cleanup restores only the three named fixtures to the base ref and removes the isolated local workspace; it does not drop objects or erase checkpoints.
+
+The SAP-edit cases call `abapgit-agent run --class ZCL_ABGAGT_CF_EDIT --json`. This helper modifies only the dedicated class's `GET_VERSION` method, checks its package/authorization/source marker, and never updates checkpoint records. Agents need explicit authorization for this named execution before running the native suite. The six mocked runner regressions do not establish SAP correctness. This remains an explicitly selected suite, not a CI-default suite; do not run it concurrently against the same fixtures.
 
 > **Note:** Most command tests use objects in the project package. Exceptions: `run` requires `$ABGAGT_RUN_TEST`, `syntax` FUGR tests require `$ABGAGT_SYNTAX_TEST`, RAP syntax/view cases use `$ABGAGT_DROP_TEST`, `junit` requires `$ABGAGT_UNIT_TEST`, `debug` requires `$ABGAGT_DEBUG_TEST`, and `exclude` requires `$ABGAGT_EXCL_TEST` — all are set up automatically by the setup phase. The `hana` suite is different: its test repo (`abgagt-hta-test`) holds only HANA artifacts (`.calculationview` etc.), so setup just clones it — the HANA tenant connection comes from your `.abapGitAgent` and the test deploys/drops via the `hana` command itself.
 

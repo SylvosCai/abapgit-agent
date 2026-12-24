@@ -31,7 +31,7 @@ CLASS ltcl_source_compare IMPLEMENTATION.
 
   METHOD other_types_exact.
     DATA(lo_cut) = NEW zcl_abgagt_source_compare( ).
-    DATA(lt_types) = VALUE string_table( ( `CLAS` ) ( `DDLS` ) ( `DCLS` ) ( `SRVD` ) ( `DDLX` ) ).
+    DATA(lt_types) = VALUE string_table( ( `CLAS` ) ( `INTF` ) ( `TABL` ) ( `DDLS` ) ( `DCLS` ) ( `SRVD` ) ( `DDLX` ) ).
     DATA(lv_source) = |source{ cl_abap_char_utilities=>newline }|.
     LOOP AT lt_types INTO DATA(lv_type).
       DATA(ls_source) = lo_cut->zif_abgagt_source_compare~prepare(

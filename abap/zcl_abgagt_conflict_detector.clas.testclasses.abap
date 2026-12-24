@@ -52,6 +52,10 @@ CLASS ltcl_conflict_detector DEFINITION FOR TESTING DURATION SHORT RISK LEVEL HA
     METHODS recovery_requires_success       FOR TESTING RAISING zcx_abapgit_exception.
     METHODS same_user_edit_protected        FOR TESTING RAISING zcx_abapgit_exception.
     METHODS hash_failure_preserves_batch    FOR TESTING RAISING zcx_abapgit_exception.
+    METHODS tabl_roundtrip_git_change FOR TESTING RAISING zcx_abapgit_exception.
+    METHODS tabl_sap_changes FOR TESTING RAISING zcx_abapgit_exception.
+    METHODS tabl_raw_drift FOR TESTING RAISING zcx_abapgit_exception.
+    METHODS checkpoint_subset_preserved FOR TESTING RAISING zcx_abapgit_exception.
     METHODS dtel_roundtrip FOR TESTING RAISING zcx_abapgit_exception.
     METHODS dtel_real_edit_protected FOR TESTING RAISING zcx_abapgit_exception.
     METHODS dtel_legacy_baseline FOR TESTING RAISING zcx_abapgit_exception.
@@ -61,6 +65,7 @@ CLASS ltcl_conflict_detector DEFINITION FOR TESTING DURATION SHORT RISK LEVEL HA
     METHODS check_untrusted_baseline
       IMPORTING iv_hash TYPE string iv_kind TYPE string
       RAISING zcx_abapgit_exception.
+    METHODS tabl_xml RETURNING VALUE(rv_xml) TYPE string.
     METHODS dtel_xml
       IMPORTING iv_text TYPE string DEFAULT 'Before' iv_fields TYPE string OPTIONAL
       RETURNING VALUE(rv_xml) TYPE string.
@@ -83,6 +88,95 @@ CLASS ltcl_conflict_detector DEFINITION FOR TESTING DURATION SHORT RISK LEVEL HA
 ENDCLASS.
 
 CLASS ltcl_conflict_detector IMPLEMENTATION.
+
+  METHOD tabl_xml.
+    " Canonical member and field order from the native TABL fixture, compact test layout.
+    rv_xml = `<abapGit version="v1.0.0" serializer="LCL_OBJECT_TABL" serializer_version="v1.0.0">` &&
+      `<asx:abap xmlns:asx="http://www.sap.com/abapxml" version="1.0"><asx:values>` &&
+      `<DD02V><TABNAME>ZABGAGT_CUS_TST</TABNAME><TABCLASS>TRANSP</TABCLASS><CLIDEP>X</CLIDEP></DD02V>` &&
+      `<DD03P_TABLE><DD03P><FIELDNAME>MANDT</FIELDNAME><KEYFLAG>X</KEYFLAG><ROLLNAME>MANDT</ROLLNAME></DD03P>` &&
+      `<DD03P><FIELDNAME>KEY_FIELD</FIELDNAME><KEYFLAG>X</KEYFLAG><ADMINFIELD>0</ADMINFIELD>` &&
+      `<INTTYPE>C</INTTYPE><INTLEN>000020</INTLEN><NOTNULL>X</NOTNULL>` &&
+      `<DATATYPE>CHAR</DATATYPE><LENG>000010</LENG></DD03P>` &&
+      `<DD03P><FIELDNAME>VALUE_FIELD</FIELDNAME><DATATYPE>CHAR</DATATYPE><LENG>000050</LENG></DD03P>` &&
+      `</DD03P_TABLE></asx:values></asx:abap></abapGit>`.
+  ENDMETHOD.
+
+  METHOD tabl_roundtrip_git_change.
+    DATA(lt_files) = VALUE zif_abgagt_conflict_detector=>ty_file_entries(
+      ( make_file( iv_obj_type = 'TABL' iv_obj_name = 'ZABGAGT_CUS_TST'
+        iv_content = tabl_xml( ) iv_local_content = tabl_xml( ) ) ) ).
+    mo_cut->store_pull_metadata( it_files = lt_files iv_branch = 'main' ).
+    cl_abap_unit_assert=>assert_initial( mo_cut->check_conflicts( it_files = lt_files iv_branch = 'main' ) ).
+    lt_files[ 1 ]-content = replace( val = tabl_xml( ) sub = '<LENG>000050</LENG>' with = '<LENG>000060</LENG>' ).
+    cl_abap_unit_assert=>assert_initial( mo_cut->check_conflicts( it_files = lt_files iv_branch = 'main' ) ).
+  ENDMETHOD.
+
+  METHOD tabl_sap_changes.
+    DATA(lt_files) = VALUE zif_abgagt_conflict_detector=>ty_file_entries(
+      ( make_file( iv_obj_type = 'TABL' iv_obj_name = 'ZABGAGT_CUS_TST' iv_content = tabl_xml( ) ) ) ).
+    mo_cut->store_pull_metadata( it_files = lt_files iv_branch = 'main' ).
+    DATA(lv_mandt) = `<DD03P><FIELDNAME>MANDT</FIELDNAME><KEYFLAG>X</KEYFLAG><ROLLNAME>MANDT</ROLLNAME></DD03P>`.
+    DATA(lv_key) = `<DD03P><FIELDNAME>KEY_FIELD</FIELDNAME><KEYFLAG>X</KEYFLAG><ADMINFIELD>0</ADMINFIELD>` &&
+      `<INTTYPE>C</INTTYPE><INTLEN>000020</INTLEN><NOTNULL>X</NOTNULL>` &&
+      `<DATATYPE>CHAR</DATATYPE><LENG>000010</LENG></DD03P>`.
+    DATA(lt_changes) = VALUE string_table(
+      ( replace( val = tabl_xml( ) sub = |{ lv_mandt }{ lv_key }| with = |{ lv_key }{ lv_mandt }| ) )
+      ( replace( val = tabl_xml( ) sub = '<LENG>000050</LENG>' with = '<LENG>000060</LENG>' ) )
+      ( replace( val = tabl_xml( ) sub = '<KEYFLAG>X</KEYFLAG>' with = '<KEYFLAG></KEYFLAG>' ) )
+      ( replace( val = tabl_xml( ) sub = '<FIELDNAME>KEY_FIELD</FIELDNAME>' with = '<FIELDNAME>OTHER_KEY</FIELDNAME>' ) )
+      ( replace( val = tabl_xml( ) sub = '<FIELDNAME>MANDT</FIELDNAME>' with = '<FIELDNAME>KEY_FIELD</FIELDNAME>' ) ) ).
+    LOOP AT lt_changes INTO DATA(lv_changed).
+      lt_files[ 1 ]-content = tabl_xml( ).
+      lt_files[ 1 ]-local_content = lv_changed.
+      DATA(lt_conflicts) = mo_cut->check_conflicts( it_files = lt_files iv_branch = 'main' ).
+      cl_abap_unit_assert=>assert_equals( act = lt_conflicts[ 1 ]-conflict_type exp = 'LOCAL_EDIT' ).
+      lt_files[ 1 ]-content = replace( val = tabl_xml( ) sub = 'TRANSP' with = 'INTTAB' ).
+      lt_conflicts = mo_cut->check_conflicts( it_files = lt_files iv_branch = 'main' ).
+      cl_abap_unit_assert=>assert_equals( act = lt_conflicts[ 1 ]-conflict_type exp = 'SYSTEM_EDIT' ).
+    ENDLOOP.
+  ENDMETHOD.
+
+  METHOD tabl_raw_drift.
+    DATA(lv_git) = replace( val = tabl_xml( ) sub = '<CLIDEP>X</CLIDEP>' with = `` ).
+    lv_git = replace( val = lv_git
+      sub = '<INTTYPE>C</INTTYPE><INTLEN>000020</INTLEN><NOTNULL>X</NOTNULL>'
+      with = '<NOTNULL>X</NOTNULL><INTTYPE>C</INTTYPE><INTLEN>000020</INTLEN>' ).
+    DATA(lt_files) = VALUE zif_abgagt_conflict_detector=>ty_file_entries(
+      ( make_file( iv_obj_type = 'TABL' iv_obj_name = 'ZABGAGT_CUS_TST'
+        iv_content = lv_git iv_local_content = tabl_xml( ) ) ) ).
+    DO 2 TIMES.
+      " Repeated ignore stores the incoming Git fingerprint, not native XML.
+      mo_cut->store_pull_metadata( it_files = lt_files iv_branch = 'main' ).
+      DATA(lt_conflicts) = mo_cut->check_conflicts( it_files = lt_files iv_branch = 'main' ).
+      cl_abap_unit_assert=>assert_equals( act = lt_conflicts[ 1 ]-conflict_type exp = 'LOCAL_EDIT' ).
+    ENDDO.
+    SELECT SINGLE last_git_sha FROM zabgagt_obj_meta
+      WHERE obj_type = 'TABL' AND obj_name = 'ZABGAGT_CUS_TST' INTO @DATA(lv_baseline).
+    cl_abap_unit_assert=>assert_equals( act = lv_baseline exp = mo_cut->calculate_sha( lv_git ) ).
+  ENDMETHOD.
+
+  METHOD checkpoint_subset_preserved.
+    DATA(lt_before) = VALUE zif_abgagt_conflict_detector=>ty_file_entries(
+      ( make_file( iv_obj_type = 'INTF' iv_obj_name = 'ZIF_CHECKPOINT' iv_content = `old interface` ) )
+      ( make_file( iv_obj_type = 'CLAS' iv_obj_name = 'ZCL_CHECKPOINT' iv_content = `old class` ) ) ).
+    mo_cut->store_pull_metadata( it_files = lt_before iv_branch = 'old' ).
+    SELECT SINGLE obj_type, obj_name, last_git_sha, last_branch, last_pulled_at, last_pulled_by,
+      sys_changed_at, sys_changed_by, devclass FROM zabgagt_obj_meta
+      WHERE obj_type = 'CLAS' AND obj_name = 'ZCL_CHECKPOINT' INTO @DATA(ls_failed_before).
+    DATA(lt_success) = VALUE zif_abgagt_conflict_detector=>ty_file_entries(
+      ( make_file( iv_obj_type = 'INTF' iv_obj_name = 'ZIF_CHECKPOINT'
+        iv_content = `new interface` iv_local_content = `native serializer source` ) ) ).
+    mo_cut->store_pull_metadata( it_files = lt_success iv_branch = 'new' ).
+    SELECT SINGLE obj_type, obj_name, last_git_sha, last_branch, last_pulled_at, last_pulled_by,
+      sys_changed_at, sys_changed_by, devclass FROM zabgagt_obj_meta
+      WHERE obj_type = 'CLAS' AND obj_name = 'ZCL_CHECKPOINT' INTO @DATA(ls_failed_after).
+    cl_abap_unit_assert=>assert_equals( act = ls_failed_after exp = ls_failed_before ).
+    SELECT SINGLE last_git_sha, last_branch FROM zabgagt_obj_meta
+      WHERE obj_type = 'INTF' AND obj_name = 'ZIF_CHECKPOINT' INTO @DATA(ls_success).
+    cl_abap_unit_assert=>assert_equals( act = ls_success-last_git_sha exp = mo_cut->calculate_sha( `new interface` ) ).
+    cl_abap_unit_assert=>assert_equals( act = ls_success-last_branch exp = 'new' ).
+  ENDMETHOD.
 
   METHOD dtel_xml.
     rv_xml = |<abapGit version="v1.0.0" serializer="LCL_OBJECT_DTEL" serializer_version="v1.0.0">| &&

@@ -766,7 +766,7 @@ CLASS zcl_abgagt_agent IMPLEMENTATION.
   ENDMETHOD.
 
   METHOD build_pull_result.
-    " Populate cs_result after a successful deserialization.
+    " Populate cs_result after deserialization.
     DATA(ls_objects) = get_object_lists( ).
 
     cs_result-activated_objects = ls_objects-activated_objects.
@@ -777,21 +777,32 @@ CLASS zcl_abgagt_agent IMPLEMENTATION.
 
     GET TIME STAMP FIELD cs_result-finished_at.
 
+    DATA(lt_metadata_entries) = it_file_entries.
     IF check_log_for_errors( ) = abap_true.
       cs_result-message      = 'Pull completed with errors'.
       cs_result-error_detail = get_log_detail( ).
+
+      " A failed batch can still activate objects; checkpoint only unambiguous successes.
+      CLEAR lt_metadata_entries.
+      LOOP AT it_file_entries INTO DATA(ls_entry).
+        IF ls_entry-obj_type IS NOT INITIAL AND ls_entry-obj_name IS NOT INITIAL AND
+           line_exists( cs_result-activated_objects[ obj_type = ls_entry-obj_type obj_name = ls_entry-obj_name ] ) AND
+           NOT line_exists( cs_result-failed_objects[ obj_type = ls_entry-obj_type obj_name = ls_entry-obj_name ] ).
+          APPEND ls_entry TO lt_metadata_entries.
+        ENDIF.
+      ENDLOOP.
     ELSE.
       cs_result-success = abap_true.
       cs_result-message = 'Pull completed successfully'.
 
       cs_result-local_xml_files = get_local_xml_files( ).
+    ENDIF.
 
-      " Store baseline metadata for future conflict detection.
-      IF it_file_entries IS NOT INITIAL.
-        mo_conflict_detector->store_pull_metadata(
-          it_files  = it_file_entries
-          iv_branch = iv_branch ).
-      ENDIF.
+    " Store baseline metadata for future conflict detection.
+    IF lt_metadata_entries IS NOT INITIAL.
+      mo_conflict_detector->store_pull_metadata(
+        it_files  = lt_metadata_entries
+        iv_branch = iv_branch ).
     ENDIF.
   ENDMETHOD.
 

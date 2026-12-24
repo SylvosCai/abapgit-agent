@@ -1,168 +1,156 @@
-/**
- * Conflict Detection Test Runner
- * Tests pull command conflict detection using ZIF_ABGAGT_CONFLICT_TEST
- *
- * The test object exists on two branches with different content:
- *   - main:               get_version method only
- *   - feature/test-branch: get_version + get_branch methods
- *
- * All scenarios are driven by pull sequencing against one object:
- *
- *   1. no-conflict (same branch, same content)  → Pull completed
- *   2. BRANCH_SWITCH — same user switching branches → Pull completed (safe)
- *      Note: BRANCH_SWITCH only aborts when a *different* user last pulled
- *            from the other branch. Since integration tests run as one user,
- *            this scenario cannot be triggered here; it is covered by AUnit.
- *   3. conflict-mode ignore still works         → Pull completed
- *   4. no-conflict after baseline update        → Pull completed
- *
- * Test repository: abgagt-pull-test (URL configured via testRepos.pull in .abapGitAgent)
- */
+'use strict';
 
-const { execSync } = require('child_process');
+/** Real pull conflict checks. Dedicated fixtures only; no checkpoint writes or global overrides. */
+const { execFileSync } = require('child_process');
+const fs = require('fs');
 const path = require('path');
-
+const os = require('os');
 const { getTestRepoUrl } = require('./test-repos');
-const TEST_REPO_URL = getTestRepoUrl('pull');
-const TEST_OBJECT   = 'ZIF_ABGAGT_CONFLICT_TEST';
-const BRANCH_MAIN   = 'main';
-const BRANCH_FEAT   = 'feature/test-branch';
-
-/**
- * Run a pull command scoped to the conflict test object and return { output, exitCode }.
- * Never throws — callers inspect the result.
- */
-function runPull(repoRoot, branch, extraArgs = []) {
-  const cmd = [
-    'node', path.join(repoRoot, 'bin', 'abapgit-agent'),
-    'pull',
-    '--url', TEST_REPO_URL,
-    '--branch', branch,
-    '--files', `src/zif_abgagt_conflict_test.intf.abap`,
-    ...extraArgs
-  ].join(' ');
-
+const REFS = { base: 'test/conflict-command-base', git: 'test/conflict-command-git', partial: 'test/conflict-command-partial' };
+const OBJECTS = [
+  { type: 'CLAS', name: 'ZCL_ABGAGT_CF_STATE', file: 'src/zcl_abgagt_cf_state.clas.abap' },
+  { type: 'INTF', name: 'ZIF_ABGAGT_CF_STATE', file: 'src/zif_abgagt_cf_state.intf.abap' },
+  { type: 'TABL', name: 'ZABGAGT_CF_STATE', file: 'src/zabgagt_cf_state.tabl.xml' }
+];
+const EDITOR = 'ZCL_ABGAGT_CF_EDIT';
+const PACKAGE = '$ABGABT_PULL_TEST';
+const get = (data, key) => data?.[key] ?? data?.[key.toUpperCase()];
+function runAgent(bin, cwd, command, args) {
+  let output, exitCode = 0;
+  try { output = execFileSync(process.execPath, [bin, command, ...args, '--json'], { cwd, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], timeout: 180000 }); }
+  catch (error) { output = (error.stdout || '') + (error.stderr || ''); exitCode = error.status || 1; }
+  let data;
+  try { data = JSON.parse(output); } catch { /* Malformed output is never success or absence. */ }
+  return { output, data, exitCode };
+}
+function requireSuccess(result) {
+  if (result.exitCode || ![true, 'X'].includes(get(result.data, 'success'))) throw new Error(result.output || 'Missing successful JSON result');
+  return result.data;
+}
+function runConflictTests(repoRoot, { printSubHeader, printInfo, printSuccess, printError }) {
+  printSubHeader('Running Real Pull Conflict Scenarios');
+  const started = Date.now(), results = [], bin = path.join(repoRoot, 'bin', 'abapgit-agent');
+  const url = getTestRepoUrl('pull');
+  let workspace, ownsFixtures = false;
+  const check = (value, message) => { if (!value) throw new Error(message); };
+  const test = (name, action) => {
+    try { const evidence = action(); results.push({ name, passed: true, ...(evidence ? { evidence } : {}) }); printSuccess(name); return true; }
+    catch (error) { results.push({ name, passed: false, error: error.message }); printError(`${name}: ${error.message}`); return false; }
+  };
   try {
-    const output = execSync(cmd, {
-      cwd: repoRoot,
-      encoding: 'utf8',
-      stdio: ['pipe', 'pipe', 'pipe']
+    workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'abgagt-conflict-run-'));
+    const config = JSON.parse(fs.readFileSync(path.join(repoRoot, '.abapGitAgent'), 'utf8'));
+    config.package = PACKAGE; config.folder = '/src/';
+    fs.writeFileSync(path.join(workspace, '.abapGitAgent'), JSON.stringify(config), { mode: 0o600 });
+    // Preserve project safeguards; only connection/repository context is isolated.
+    const policy = path.join(repoRoot, '.abapgit-agent.json');
+    if (fs.existsSync(policy)) fs.writeFileSync(path.join(workspace, '.abapgit-agent.json'), fs.readFileSync(policy), { mode: 0o600 });
+    const agent = (command, args) => runAgent(bin, workspace, command, args);
+    const identity = item => `${get(item, 'obj_type')}/${get(item, 'obj_name')}`;
+    const view = object => {
+      const data = requireSuccess(agent('view', ['--objects', object.name, '--type', object.type, ...(object.type === 'CLAS' ? ['--full'] : [])]));
+      const found = get(data, 'objects')?.find(item => get(item, 'name') === object.name);
+      check(found && !get(found, 'not_found') && !get(found, 'error'), `Missing/failed fixture ${object.name}`);
+      return found;
+    };
+    const source = object => {
+      const objectView = view(object);
+      if (object.type === 'INTF') { const value = get(objectView, 'source'); check(typeof value === 'string', 'Missing interface source'); return value; }
+      const sections = get(objectView, 'sections'); check(Array.isArray(sections), 'Missing class method sections');
+      const method = sections.find(item => get(item, 'method_name')?.toUpperCase() === 'GET_VERSION');
+      const lines = get(method, 'lines'); check(Array.isArray(lines), 'Missing GET_VERSION method'); return lines.join('\n');
+    };
+    const assertVersion = (object, version) => check(source(object).includes(`\`${version}\``), `Wrong active ${object.name} content; expected ${version}`);
+    const checkpoint = object => {
+      const data = requireSuccess(agent('preview', ['--objects', 'ZABGAGT_OBJ_META', '--where', `OBJ_TYPE = '${object.type}' AND OBJ_NAME = '${object.name}'`, '--limit', '2']));
+      const found = get(data, 'objects')?.find(item => get(item, 'name') === 'ZABGAGT_OBJ_META');
+      const raw = get(found, 'rows'); const rows = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      check(Array.isArray(rows) && rows.length === 1, `Expected one checkpoint for ${object.name}`);
+      const row = rows[0];
+      check(String(get(row, 'obj_type')).trim() === object.type && String(get(row, 'obj_name')).trim() === object.name, 'Checkpoint identity mismatch');
+      check(/^[0-9A-F]{40}$/i.test(String(get(row, 'last_git_sha'))), 'Invalid checkpoint fingerprint');
+      return row;
+    };
+    const pull = (ref, objects = OBJECTS, ignore = false) => {
+      const result = agent('pull', ['--url', url, '--branch', ref, '--files', objects.map(item => item.file).join(','), '--conflict-mode', ignore ? 'ignore' : 'abort']);
+      check(result.data && Array.isArray(get(result.data, 'activated_objects')) && Array.isArray(get(result.data, 'failed_objects')), 'Missing structured pull outcome');
+      return result;
+    };
+    const cleanPull = (ref, objects = OBJECTS, ignore = false) => {
+      const data = requireSuccess(pull(ref, objects, ignore));
+      check(!get(data, 'conflict_count') && !get(data, 'failed_count'), 'Pull reported conflicts/failures'); return data;
+    };
+    const systemEdit = () => {
+      const before = checkpoint(OBJECTS[0]);
+      const data = agent('run', ['--class', EDITOR]); requireSuccess(data);
+      check(JSON.stringify(data.data).includes('CF_EDIT_OK'), 'Fixture editor did not confirm its scoped edit');
+      assertVersion(OBJECTS[0], 'LOCAL');
+      check(JSON.stringify(checkpoint(OBJECTS[0])) === JSON.stringify(before), 'SAP edit unexpectedly changed checkpoint');
+    };
+    printInfo('Only three named fixtures in the existing pull repository; SAP edit helper changes one method and never checkpoints.');
+    // Installation is separate: never overwrite an unknown existing object during setup.
+    for (const object of OBJECTS) {
+      const current = view(object);
+      const catalog = requireSuccess(agent('preview', ['--objects', 'TADIR', '--where', `PGMID = 'R3TR' AND OBJECT = '${object.type}' AND OBJ_NAME = '${object.name}'`, '--limit', '2']));
+      const raw = get(get(catalog, 'objects')?.find(item => get(item, 'name') === 'TADIR'), 'rows');
+      const rows = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      check(Array.isArray(rows) && rows.length === 1 && String(get(rows[0], 'devclass')).trim() === PACKAGE, `Unexpected fixture package for ${object.name}`);
+      if (object.type !== 'TABL') check(source(object).includes('CF_COMMAND_FIXTURE') && /`(?:BASE|GIT|PARTIAL|LOCAL)`/.test(source(object)), `Unrecognised fixture content for ${object.name}`);
+    }
+    const table = get(view(OBJECTS[2]), 'components');
+    check(JSON.stringify(table?.map(item => [get(item, 'field'), get(item, 'key'), get(item, 'type'), get(item, 'length')])) === JSON.stringify([['MANDT', true, 'CLNT', 3], ['KEY_FIELD', true, 'CHAR', 10], ['VALUE_FIELD', false, 'CHAR', 50]]), 'Unexpected canonical TABL fixture schema');
+    view({ type: 'CLAS', name: EDITOR }); ownsFixtures = true;
+    cleanPull(REFS.base, OBJECTS, true); // Explicit, owned-fixture baseline reset only.
+    let healthy = test('unchanged source and canonical TABL pull cleanly twice', () => {
+      const before = OBJECTS.map(checkpoint); cleanPull(REFS.base); cleanPull(REFS.base);
+      for (let i = 0; i < OBJECTS.length; i++) check(get(checkpoint(OBJECTS[i]), 'last_git_sha') === get(before[i], 'last_git_sha'), 'Unchanged content changed fingerprint');
+      assertVersion(OBJECTS[0], 'BASE'); assertVersion(OBJECTS[1], 'BASE');
     });
-    return { output, exitCode: 0 };
-  } catch (err) {
-    // execSync throws on non-zero exit; combine stdout+stderr
-    const output = (err.stdout || '') + (err.stderr || '');
-    return { output, exitCode: err.status || 1 };
+    if (healthy) healthy = test('Git-only changes update active source and checkpoints', () => {
+      const before = OBJECTS.slice(0, 2).map(checkpoint); cleanPull(REFS.git); cleanPull(REFS.git);
+      for (let i = 0; i < 2; i++) { assertVersion(OBJECTS[i], 'GIT'); check(get(checkpoint(OBJECTS[i]), 'last_git_sha') !== get(before[i], 'last_git_sha'), 'Git change not checkpointed'); }
+    });
+    if (healthy) healthy = test('SAP-only change aborts without overwrite or checkpoint change', () => {
+      cleanPull(REFS.base); systemEdit(); const before = checkpoint(OBJECTS[0]); const result = pull(REFS.base, [OBJECTS[0]]);
+      check(result.exitCode !== 0 && get(result.data, 'conflict_count') === 1 && JSON.stringify(result.data).includes('LOCAL_EDIT'), 'Expected LOCAL_EDIT');
+      check(get(result.data, 'activated_objects').length === 0, 'Aborted pull activated an object'); assertVersion(OBJECTS[0], 'LOCAL');
+      check(JSON.stringify(checkpoint(OBJECTS[0])) === JSON.stringify(before), 'Abort changed checkpoint');
+    });
+    if (healthy) healthy = test('Git and SAP changes abort as SYSTEM_EDIT and preserve both state and checkpoint', () => {
+      const before = checkpoint(OBJECTS[0]); const result = pull(REFS.git, [OBJECTS[0]]);
+      check(result.exitCode !== 0 && get(result.data, 'conflict_count') === 1 && JSON.stringify(result.data).includes('SYSTEM_EDIT'), 'Expected SYSTEM_EDIT');
+      check(get(result.data, 'activated_objects').length === 0, 'Aborted pull activated an object'); assertVersion(OBJECTS[0], 'LOCAL');
+      check(JSON.stringify(checkpoint(OBJECTS[0])) === JSON.stringify(before), 'Abort changed checkpoint');
+    });
+    if (healthy) healthy = test('explicit owned-fixture ignore installs Git and subsequent normal pull is clean', () => {
+      cleanPull(REFS.git, [OBJECTS[0]], true); assertVersion(OBJECTS[0], 'GIT'); cleanPull(REFS.git, [OBJECTS[0]]);
+    });
+    if (healthy) test('mixed INTF success and CLAS failure checkpoint only successful objects', () => {
+      cleanPull(REFS.base); const before = OBJECTS.slice(0, 2).map(checkpoint); const result = pull(REFS.partial, OBJECTS.slice(0, 2));
+      check(result.exitCode !== 0 && get(result.data, 'conflict_count') === 0, 'Expected activation failure, not pre-import conflict');
+      check(get(result.data, 'activated_objects').map(identity).includes('INTF/ZIF_ABGAGT_CF_STATE') && get(result.data, 'failed_objects').map(identity).includes('CLAS/ZCL_ABGAGT_CF_STATE'), 'Fixture did not produce a real partial activation');
+      assertVersion(OBJECTS[1], 'PARTIAL'); check(get(checkpoint(OBJECTS[1]), 'last_git_sha') !== get(before[1], 'last_git_sha'), 'Successful INTF checkpoint not advanced');
+      check(JSON.stringify(checkpoint(OBJECTS[0])) === JSON.stringify(before[0]), 'Failed CLAS checkpoint changed');
+      const repeat = pull(REFS.partial, OBJECTS.slice(0, 2)); check(repeat.exitCode !== 0 && get(repeat.data, 'conflict_count') === 0, 'Repeated partial pull falsely conflicted');
+      const successfulCheckpoint = checkpoint(OBJECTS[1]);
+      const repair = pull(REFS.git, OBJECTS.slice(0, 2));
+      check(repair.exitCode !== 0 && get(repair.data, 'conflict_count') === 1 && get(repair.data, 'activated_objects').length === 0 && JSON.stringify(repair.data).includes('SYSTEM_EDIT') && JSON.stringify(repair.data).includes(OBJECTS[0].name), 'Failed class source must remain protected during repair');
+      check(JSON.stringify(checkpoint(OBJECTS[0])) === JSON.stringify(before[0]) && JSON.stringify(checkpoint(OBJECTS[1])) === JSON.stringify(successfulCheckpoint), 'Aborted repair changed checkpoints');
+      // SAP retains attempted failed-class source; override only this owned fixture after verifying the conflict.
+      cleanPull(REFS.git, [OBJECTS[0]], true); cleanPull(REFS.git, [OBJECTS[1]]);
+      assertVersion(OBJECTS[0], 'GIT'); assertVersion(OBJECTS[1], 'GIT'); cleanPull(REFS.git);
+      return { activated: get(result.data, 'activated_objects').map(identity), failed: get(result.data, 'failed_objects').map(identity), repeatedPartialConflicts: get(repeat.data, 'conflict_count'), repairConflicts: get(repair.data, 'conflict_count'), failedClassCheckpointPreserved: true, successfulInterfaceCheckpointAdvanced: true };
+    });
+  } catch (error) { results.push({ name: 'fixture setup', passed: false, error: error.message }); printError(error.message); }
+  finally {
+    try {
+      if (workspace && ownsFixtures) test('finally restores only owned conflict fixtures', () => {
+        const result = runAgent(bin, workspace, 'pull', ['--url', url, '--branch', REFS.base, '--files', OBJECTS.map(item => item.file).join(','), '--conflict-mode', 'ignore']);
+        const data = requireSuccess(result); check(!get(data, 'failed_count') && !get(data, 'conflict_count'), 'Fixture cleanup failed');
+      });
+    } finally { if (workspace) fs.rmSync(workspace, { recursive: true, force: true }); }
   }
+  const passedCount = results.filter(item => item.passed).length;
+  return { success: results.length === 7 && passedCount === 7, results, passedCount, totalCount: results.length, duration: ((Date.now() - started) / 1000).toFixed(1) };
 }
-
-/**
- * Conflict detection test sequence.
- * Each step depends on the ABAP system state left by the previous step,
- * so steps must run in order.
- */
-function runConflictTests(repoRoot, { printSubHeader, printInfo, printSuccess, printError, colorize, colors }) {
-  printSubHeader('Running Conflict Detection Tests');
-
-  const startTime = Date.now();
-  const results   = [];
-
-  printInfo(`Test repository: ${TEST_REPO_URL}`);
-  printInfo(`Test object:     ${TEST_OBJECT}`);
-  printInfo('');
-
-  // ─── Step 1: establish baseline ────────────────────────────────────────────
-  // Use --conflict-mode ignore so this step is idempotent: it resets the
-  // baseline to main regardless of what state a previous test run left behind.
-  printInfo(colorize('cyan', 'Step 1: establish baseline (pull main --conflict-mode ignore)'));
-  {
-    const { output, exitCode } = runPull(repoRoot, BRANCH_MAIN, ['--conflict-mode', 'ignore']);
-    const passed = exitCode === 0 && output.includes('Pull completed');
-    if (passed) {
-      printSuccess(`✓ baseline pull from ${BRANCH_MAIN} succeeded`);
-    } else {
-      printError(`✗ baseline pull from ${BRANCH_MAIN} failed — cannot continue`);
-      printError(`  ${output.split('\n').find(l => l.includes('Error') || l.includes('failed')) || ''}`);
-      results.push({ name: `baseline pull from ${BRANCH_MAIN}`, passed: false, error: 'Baseline setup failed' });
-      // Abort remaining tests — state is unknown
-      const duration = ((Date.now() - startTime) / 1000).toFixed(1);
-      return { success: false, results, duration, passedCount: 0, totalCount: 5 };
-    }
-    results.push({ name: `baseline pull from ${BRANCH_MAIN}`, passed: true });
-  }
-  printInfo('');
-
-  // ─── Step 2: no-conflict on same branch ────────────────────────────────────
-  printInfo(colorize('cyan', 'Step 2: no conflict — pull same branch again'));
-  {
-    const { output, exitCode } = runPull(repoRoot, BRANCH_MAIN);
-    const passed = exitCode === 0 && output.includes('Pull completed');
-    if (passed) {
-      printSuccess(`✓ second pull from ${BRANCH_MAIN} completed without conflict`);
-    } else {
-      printError(`✗ expected no conflict on same branch`);
-      printError(`  ${output.split('\n').find(l => l.trim()) || ''}`);
-    }
-    results.push({ name: 'no conflict on same branch', passed });
-  }
-  printInfo('');
-
-  // ─── Step 3: same user switching branches → safe (no BRANCH_SWITCH) ──────
-  // BRANCH_SWITCH only aborts when a *different* user last pulled from the
-  // other branch.  Since this test runs as the same user who set the baseline
-  // in Step 1, switching to feature/test-branch must complete successfully.
-  printInfo(colorize('cyan', `Step 3: branch switch by same user — pull ${BRANCH_FEAT} (should succeed)`));
-  {
-    const { output, exitCode } = runPull(repoRoot, BRANCH_FEAT);
-    const passed = exitCode === 0 && output.includes('Pull completed');
-    if (passed) {
-      printSuccess(`✓ same-user branch switch allowed (no BRANCH_SWITCH conflict)`);
-    } else {
-      printError(`✗ expected pull to succeed for same-user branch switch`);
-      printError(`  exitCode=${exitCode}`);
-      printError(`  ${output.split('\n').find(l => l.trim()) || ''}`);
-    }
-    results.push({ name: 'same-user branch switch is safe', passed });
-  }
-  printInfo('');
-
-  // ─── Step 4: conflict-mode ignore works regardless ─────────────────────────
-  printInfo(colorize('cyan', `Step 4: --conflict-mode ignore bypasses any conflict`));
-  {
-    const { output, exitCode } = runPull(repoRoot, BRANCH_MAIN, ['--conflict-mode', 'ignore']);
-    const passed = exitCode === 0 && output.includes('Pull completed');
-    if (passed) {
-      printSuccess(`✓ pull with --conflict-mode ignore succeeded`);
-    } else {
-      printError(`✗ expected pull to succeed with --conflict-mode ignore`);
-      printError(`  ${output.split('\n').find(l => l.includes('Error') || l.includes('failed')) || ''}`);
-    }
-    results.push({ name: '--conflict-mode ignore bypasses conflict', passed });
-  }
-  printInfo('');
-
-  // ─── Step 5: no-conflict after baseline update ─────────────────────────────
-  // Step 4 wrote the main branch baseline — pulling again should be clean.
-  printInfo(colorize('cyan', `Step 5: no conflict — pull ${BRANCH_MAIN} again after baseline updated`));
-  {
-    const { output, exitCode } = runPull(repoRoot, BRANCH_MAIN);
-    const passed = exitCode === 0 && output.includes('Pull completed');
-    if (passed) {
-      printSuccess(`✓ no conflict after baseline update`);
-    } else {
-      printError(`✗ expected no conflict after baseline was updated in step 4`);
-      printError(`  ${output.split('\n').find(l => l.trim()) || ''}`);
-    }
-    results.push({ name: 'no conflict after baseline update', passed });
-  }
-  printInfo('');
-
-  const duration     = ((Date.now() - startTime) / 1000).toFixed(1);
-  const passedCount  = results.filter(r => r.passed).length;
-  const totalCount   = results.length;
-  const success      = passedCount === totalCount;
-
-  return { success, results, duration, passedCount, totalCount };
-}
-
 module.exports = { runConflictTests };
