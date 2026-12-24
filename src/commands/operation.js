@@ -21,7 +21,7 @@ Usage:
 
 List requires at least one object filter; both mean AND. It returns your history without row data.
 Customize records table contents (TABU), not table definitions (TABL).
-Show returns metadata; --preview explicitly discloses the complete recorded snapshot and detailed notes.
+Show returns metadata; --preview explicitly discloses the complete recorded snapshot.
 Recover directly reverses all or selected entries, refusing to overwrite changed or recreated data.
 Repeated recovery of the same items does not apply them again. There is no separate prepare or commit.
 Housekeeping defaults to dry-run and removes only expired snapshots, never target entries or history.
@@ -35,7 +35,6 @@ No --yes, --force, approval/review flag or raw-journal import is available.
       const { preview, payload_json, receipt_json, notes, ...result } = response;
       if (response.success === true && args.includes('--preview')) {
         if (preview) result.preview = preview;
-        if (typeof notes === 'string') result.notes = notes;
       }
       if (jsonOutput) console.log(JSON.stringify(result, null, 2));
       else if (result.success !== true) {
@@ -43,7 +42,7 @@ No --yes, --force, approval/review flag or raw-journal import is available.
         if (result.operation_id) console.error(`   Operation: ${safe(result.operation_id)}`);
       } else if (action === 'list') {
         console.log(`Operations for ${safe(result.object_type || 'all types')} ${safe(result.object_name || 'all names')} (${result.items.length}):`);
-        for (const item of result.items) console.log(`   ${item.operation_id}  ${safe(item.object_type)} ${safe(item.object_name)}  ${safe(item.created_at)}  ${safe(item.status)}  ${safe(item.operation)}  ${item.item_count} items  ${safe(item.backup_state)}${item.description ? `  ${safe(item.description)}` : ''}`);
+        for (const item of result.items) console.log(`   ${item.operation_id}  ${safe(item.object_type)} ${safe(item.object_name)}  ${safe(item.applied_at)}  ${safe(item.status)}  ${safe(item.operation)}  ${item.item_count} items  ${safe(item.backup_state)}${item.description ? `  ${safe(item.description)}` : ''}`);
         const filters = [result.object_type && `--object-type ${result.object_type}`, result.object_name && `--object-name '${result.object_name.replace(/'/g, "'\\''")}'`].filter(Boolean).join(' ');
         if (result.next_before) console.log(`   Next: abapgit-agent operation list ${filters} --limit ${payload.limit} --before ${result.next_before}`);
       } else if (action === 'housekeeping') {
@@ -55,7 +54,6 @@ No --yes, --force, approval/review flag or raw-journal import is available.
         if (result.backup_state) console.log(`   Recovery: ${safe(result.backup_state)}${result.recover_until ? ` until ${safe(result.recover_until)}` : ''}`);
         if (result.recovered_item_ids?.length) console.log(`   Recovered items: ${result.recovered_item_ids.map(safe).join(', ')}`);
         if (result.preview) console.log(JSON.stringify(result.preview, null, 2));
-        if (result.notes) console.log(`   Notes: ${safe(result.notes)}`);
       }
       if (result.success !== true) process.exitCode = 1;
     };
@@ -126,8 +124,8 @@ No --yes, --force, approval/review flag or raw-journal import is available.
       if (!response || typeof response.success !== 'boolean') throw new Error('Malformed operation response');
       if (!response.success) { report(response); return; }
       if (action === 'list') {
-        if (response.object_type !== (payload.object_type || '') || response.object_name !== (payload.object_name || '') || !Array.isArray(response.items) || response.items.length > payload.limit || response.items.some(item => !item || !isUuid(item.operation_id) || typeof item.object_type !== 'string' || !/^[A-Z0-9]{1,4}$/.test(item.object_type) || typeof item.object_name !== 'string' || !item.object_name || item.object_name.length > 120 || item.object_name !== item.object_name.trim() || /[\x00-\x1f\x7f]/.test(item.object_name) || payload.object_type && item.object_type !== payload.object_type || payload.object_name && item.object_name !== payload.object_name || typeof item.command !== 'string' || !item.command || typeof item.operation !== 'string' || !item.operation || typeof item.status !== 'string' || !item.status || typeof item.description !== 'string' || item.description.length > 200 || typeof item.created_at !== 'string' || !Number.isFinite(Date.parse(item.created_at)) || typeof item.backup_state !== 'string' || !Number.isSafeInteger(item.item_count) || item.item_count < 1) || new Set(response.items.map(item => item.operation_id.toLowerCase())).size !== response.items.length || response.next_before && (!isUuid(response.next_before) || response.next_before !== response.items.at(-1)?.operation_id)) throw new Error('Invalid object history response');
-        const items = response.items.map(({ operation_id, command, operation, object_type, object_name, description, status, item_count, created_at, backup_state, recover_until }) => ({ operation_id, command, operation, object_type, object_name, description, status, item_count, created_at, backup_state, recover_until }));
+        if (response.object_type !== (payload.object_type || '') || response.object_name !== (payload.object_name || '') || !Array.isArray(response.items) || response.items.length > payload.limit || response.items.some(item => !item || !isUuid(item.operation_id) || typeof item.object_type !== 'string' || !/^[A-Z0-9]{1,4}$/.test(item.object_type) || typeof item.object_name !== 'string' || !item.object_name || item.object_name.length > 120 || item.object_name !== item.object_name.trim() || /[\x00-\x1f\x7f]/.test(item.object_name) || payload.object_type && item.object_type !== payload.object_type || payload.object_name && item.object_name !== payload.object_name || typeof item.command !== 'string' || !item.command || typeof item.operation !== 'string' || !item.operation || typeof item.status !== 'string' || !item.status || typeof item.description !== 'string' || item.description.length > 200 || typeof item.applied_at !== 'string' || !Number.isFinite(Date.parse(item.applied_at)) || typeof item.backup_state !== 'string' || !Number.isSafeInteger(item.item_count) || item.item_count < 1) || new Set(response.items.map(item => item.operation_id.toLowerCase())).size !== response.items.length || response.next_before && (!isUuid(response.next_before) || response.next_before !== response.items.at(-1)?.operation_id)) throw new Error('Invalid object history response');
+        const items = response.items.map(({ operation_id, command, operation, object_type, object_name, description, status, item_count, applied_at, backup_state, recover_until }) => ({ operation_id, command, operation, object_type, object_name, description, status, item_count, applied_at, backup_state, recover_until }));
         report({ success: true, object_type: payload.object_type || '', object_name: payload.object_name || '', items, next_before: response.next_before || null });
         return;
       }
@@ -141,7 +139,6 @@ No --yes, --force, approval/review flag or raw-journal import is available.
         const ids = Array.isArray(data?.items) ? data.items.map(item => item?.item_id) : [];
         if (ids.length !== response.item_count || ids.some(id => typeof id !== 'string' || !id.trim()) || new Set(ids).size !== ids.length || Array.isArray(response.item_ids) && (response.item_ids.length !== ids.length || response.item_ids.some(id => !ids.includes(id)))) { const error = new Error('Snapshot preview must contain every item exactly once'); error.code = 'INTEGRITY_ERROR'; throw error; }
         result.preview = { view_type: preview.view_type, view_version: preview.view_version, data };
-        if (typeof notes === 'string') result.notes = notes;
       }
       report(result);
     } catch (error) {

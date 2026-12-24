@@ -29,7 +29,7 @@ function installProcesses(fault) {
         const items = keys.map((key, index) => ({ item_id: String(index + 1), keys: [{ field: 'KEY_FIELD', value: key }], before: rows.get(key) || null, after: values ? { KEY_FIELD: key, VALUE_FIELD: values.VALUE_FIELD || '' } : null }));
         for (const item of items) { if (item.after) rows.set(item.keys[0].value, item.after); else rows.delete(item.keys[0].value); }
         const operation_id = `00000000-0000-4000-8000-${String(++sequence).padStart(12, '0')}`;
-        result = { success: true, status: 'APPLIED', operation_id, item_count: items.length, items, recovered_item_ids: [], description: args.includes('--description') ? option('--description') : '', notes: args.includes('--notes') ? option('--notes') : '' };
+        result = { success: true, status: 'APPLIED', operation_id, item_count: items.length, items, recovered_item_ids: [], description: args.includes('--description') ? option('--description') : '' };
         records.set(operation_id, result);
       }
     } else if (command === 'operation') {
@@ -37,7 +37,7 @@ function installProcesses(fault) {
       else {
         const source = records.get(option('--id'));
         if (!source) result = fail('NOT_FOUND');
-        else if (args[0] === 'show') { const { notes, ...summary } = source; result = args.includes('--preview') ? { ...summary, notes, preview: { data: { items: source.items } } } : summary; }
+        else if (args[0] === 'show') result = args.includes('--preview') ? { ...source, preview: { data: { items: source.items } } } : source;
         else if (args[0] === 'recover') {
           const selected = args.includes('--items') ? args.slice(args.indexOf('--items') + 1).filter(arg => !arg.startsWith('--')) : source.items.map(item => item.item_id);
           const remaining = source.items.filter(item => selected.includes(item.item_id) && !source.recovered_item_ids.includes(item.item_id));

@@ -22,6 +22,8 @@ describe('direct recorded customize changes', () => {
     await command.execute(['--help'], context);
     expect(output.mock.calls[0][0]).toContain('snapshot together');
     expect(output.mock.calls[0][0]).not.toContain('PREPARED');
+    expect(output.mock.calls[0][0]).toContain('--description');
+    expect(output.mock.calls[0][0]).not.toContain('--notes');
     expect(context.loadConfig).not.toHaveBeenCalled(); expect(http.get).not.toHaveBeenCalled();
   });
   test.each([
@@ -44,18 +46,25 @@ describe('direct recorded customize changes', () => {
     expect(http.post.mock.calls[0][1]).toEqual({ action: 'record_delete', table_name: 'ZCFG', keys: [[{ field: 'KEY', value: '001' }]], transport: '', no_transport: true });
     expect(result().status).toBe('APPLIED');
   });
-  test('creation annotations are retained but private notes stay out of normal output', async () => {
+  test('description is retained and legacy notes stay out of output', async () => {
     http.get.mockResolvedValue({ ...capabilities, features: ['annotations'] });
     http.post.mockResolvedValue({ success: true, status: 'APPLIED', operation_id: id, item_count: 1, description: 'Reason', notes: 'PRIVATE\ntext', preview: { rows: 'SECRET' } });
-    await command.execute(['ZCFG', '--delete', '--key', 'KEY=A', '--no-transport', '--description', ' Reason ', '--notes', 'PRIVATE\ntext', '--json'], context);
-    expect(http.post.mock.calls[0][1]).toMatchObject({ description: 'Reason', notes: 'PRIVATE\ntext' }); expect(result().description).toBe('Reason'); expect(JSON.stringify(result())).not.toMatch(/PRIVATE|SECRET/);
+    await command.execute(['ZCFG', '--delete', '--key', 'KEY=A', '--no-transport', '--description', ' Reason ', '--json'], context);
+    expect(http.post.mock.calls[0][1]).toMatchObject({ description: 'Reason' }); expect(http.post.mock.calls[0][1]).not.toHaveProperty('notes');
+    expect(result().description).toBe('Reason'); expect(JSON.stringify(result())).not.toMatch(/PRIVATE|SECRET/);
   });
   test('annotation feature is checked before selector and POST', async () => {
     await command.execute(['ZCFG', '--set', 'KEY=A', '--description', 'Reason', '--json'], context);
     expect(result().code).toBe('UNSUPPORTED_OPERATION'); expect(http.post).not.toHaveBeenCalled(); expect(selector.selectTransport).not.toHaveBeenCalled();
   });
-  test.each([['--description', ' '], ['--description', 'x'.repeat(201)], ['--description', 'two\nlines'], ['--notes', 'x'.repeat(2001)], ['--notes', 'bad\u001b'], ['--notes', 'bad\u0000']])('rejects invalid annotation %s', async (flag, value) => {
+  test.each([['--description', ' '], ['--description', 'x'.repeat(201)], ['--description', 'two\nlines']])('rejects invalid annotation %s', async (flag, value) => {
     await command.execute(['ZCFG', '--set', 'KEY=A', flag, value, '--json'], context); expect(result().code).toBe('INVALID_REQUEST'); expect(context.loadConfig).not.toHaveBeenCalled();
+  });
+  test.each(['Removed notes', ''])('rejects removed --notes before system access: %j', async notes => {
+    await command.execute(['ZCFG', '--set', 'KEY=A', '--notes', notes, '--json'], context);
+    expect(result()).toMatchObject({ success: false, code: 'INVALID_REQUEST' });
+    expect(result().error).toContain('Unknown option: --notes');
+    expect(context.loadConfig).not.toHaveBeenCalled(); expect(http.post).not.toHaveBeenCalled();
   });
   test('keys file preserves a whole batch and large numeric strings', async () => {
     fs.readFileSync.mockReturnValue(JSON.stringify([{ KEY: '001', NUMBER: '9007199254740993' }, { KEY: '002', NUMBER: '0000' }]));

@@ -22,7 +22,7 @@ CLASS ltcl_operation DEFINITION FINAL FOR TESTING DURATION SHORT RISK LEVEL HARM
     METHODS recover_conflict FOR TESTING.
     METHODS cleanup_dispatch FOR TESTING.
     METHODS receipt_contract FOR TESTING RAISING zcx_abapgit_exception.
-    METHODS notes_disclosure FOR TESTING RAISING zcx_abapgit_exception.
+    METHODS description_contract FOR TESTING RAISING zcx_abapgit_exception.
 ENDCLASS.
 CLASS ltcl_operation IMPLEMENTATION.
   METHOD setup.
@@ -152,11 +152,13 @@ CLASS ltcl_operation IMPLEMENTATION.
     cl_abap_unit_assert=>assert_true( xsdbool( lv_json CS '"receipt":{"affected_items":1}' ) ).
     cl_abap_unit_assert=>assert_false( xsdbool( lv_json CS 'receipt_json' OR lv_json CS 'approval' OR lv_json CS 'preview' ) ).
   ENDMETHOD.
-  METHOD notes_disclosure.
-    DATA(ls_result) = VALUE zif_abgagt_recovery_service=>ty_result( success = abap_true description = 'Reason' notes = 'PRIVATE' ).
+  METHOD description_contract.
+    DATA(ls_result) = VALUE zif_abgagt_recovery_service=>ty_result( success = abap_true description = 'Reason' ).
     DATA(lv_json) = zcl_abgagt_command_operation=>serialize_result( is_result = ls_result iv_with_preview = abap_false ).
-    cl_abap_unit_assert=>assert_false( xsdbool( lv_json CS 'PRIVATE' ) ).
+    cl_abap_unit_assert=>assert_true( xsdbool( lv_json CS '"description":"Reason"' ) ).
+    cl_abap_unit_assert=>assert_false( xsdbool( lv_json CS '"notes"' ) ).
     lv_json = zcl_abgagt_command_operation=>serialize_result( is_result = ls_result iv_with_preview = abap_true ).
-    cl_abap_unit_assert=>assert_true( xsdbool( lv_json CS 'PRIVATE' ) ).
+    cl_abap_unit_assert=>assert_true( xsdbool( lv_json CS '"description":"Reason"' ) ).
+    cl_abap_unit_assert=>assert_false( xsdbool( lv_json CS '"notes"' ) ).
   ENDMETHOD.
 ENDCLASS.

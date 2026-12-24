@@ -314,11 +314,6 @@ CLASS zcl_abgagt_command_operation IMPLEMENTATION.
           ENDTRY.
           lv_name = 'receipt'.
           lv_json = is_result-receipt_json.
-        WHEN 'NOTES'.
-          IF iv_with_preview <> abap_true OR is_result-success <> abap_true.
-            CONTINUE.
-          ENDIF.
-          lv_json = /ui2/cl_json=>serialize( data = is_result-notes ).
         WHEN 'PREVIEW'.
           IF iv_with_preview <> abap_true OR is_result-success <> abap_true.
             CONTINUE.
@@ -337,7 +332,7 @@ CLASS zcl_abgagt_command_operation IMPLEMENTATION.
               |"transport_kind":{ lv_kind },"transport_required":{ /ui2/cl_json=>serialize( data = is_result-recovery_options-transport_required ) },| &&
               |"local_change_allowed":{ /ui2/cl_json=>serialize( data = is_result-recovery_options-local_change_allowed ) }\}|.
           ENDIF.
-        WHEN 'RECOVER_UNTIL' OR 'EXECUTED_AT'.
+        WHEN 'RECOVER_UNTIL' OR 'APPLIED_AT'.
           lv_json = COND #( WHEN <lv_value> IS INITIAL THEN 'null' ELSE /ui2/cl_json=>serialize( data = <lv_value> ) ).
         WHEN OTHERS.
           lv_json = /ui2/cl_json=>serialize( data = <lv_value> pretty_name = /ui2/cl_json=>pretty_mode-low_case ).

@@ -37,8 +37,8 @@ Provide complete keys; SAP supplies the client. --set replaces a whole row: omit
 A keys file is a nonempty JSON array of objects whose field values are strings.
 The change and snapshot are committed atomically; there is no separate prepare or commit command.
 The agent must obtain your confirmation before deletion in the normal conversation.
-Optional --description <text> (200 characters) and --notes <text> (2000 characters) annotate the recorded change.
-Descriptions remain in history; notes expire with recovery data and appear only in explicit previews.
+Optional --description <text> labels the recorded change (at most 200 characters).
+Descriptions remain in history.
 Recover with operation recover --id <uuid>. No wildcard/filter, --yes or --force is available.
 `);
       return;
@@ -67,13 +67,13 @@ Recover with operation recover --id <uuid>. No wildcard/filter, --yes or --force
           table = token;
           continue;
         }
-        if (!['--set', '--delete', '--key', '--keys-file', '--transport', '--no-transport', '--description', '--notes', '--json', '--verbose'].includes(token)) throw new Error(`Unknown option: ${token}`);
+        if (!['--set', '--delete', '--key', '--keys-file', '--transport', '--no-transport', '--description', '--json', '--verbose'].includes(token)) throw new Error(`Unknown option: ${token}`);
         if (Object.hasOwn(options, token)) throw new Error(`Duplicate option: ${token}`);
         if (['--set', '--key'].includes(token)) {
           options[token] = [];
           while (i + 1 < args.length && !args[i + 1].startsWith('-')) options[token].push(args[++i]);
           if (!options[token].length) throw new Error(`Values required for ${token}`);
-        } else if (['--keys-file', '--transport', '--description', '--notes'].includes(token)) {
+        } else if (['--keys-file', '--transport', '--description'].includes(token)) {
           if (!args[i + 1] || args[i + 1].startsWith('-')) throw new Error(`Value required for ${token}`);
           options[token] = args[++i];
         } else options[token] = true;
@@ -121,7 +121,7 @@ Recover with operation recover --id <uuid>. No wildcard/filter, --yes or --force
       const http = new context.AbapHttp(config, { command: 'customize' });
       // An old backend can ignore action and write immediately: check BEFORE any POST or selector hook.
       await checkOperationProtocol(http, 'customize', payload.action.slice('record_'.length), undefined,
-        payload.description !== undefined || payload.notes !== undefined ? 'annotations' : undefined);
+        payload.description !== undefined ? 'annotations' : undefined);
       if (!payload.no_transport && !payload.transport) {
         payload.transport = context.getTransport?.() || config.transport || process.env.ABAP_TRANSPORT || '';
         if (!payload.transport) {

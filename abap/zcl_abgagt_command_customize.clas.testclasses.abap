@@ -66,6 +66,8 @@ CLASS ltcl_customize IMPLEMENTATION.
       ( `{"action":"record_set","table_name":"ZCFG","field_values":[{"field":"KEY","value":"A","value":"B"}]}` )
       ( `{"action":"record_set","table_name":"ZCFG","field_values":[{"field":"KEY"}]}` )
       ( `{"action":"record_set","table_name":"ZCFG","field_values":[{"field":"KEY","value":"A"},{"field":"key","value":"B"}]}` )
+      ( `{"action":"record_set","table_name":"ZCFG","field_values":[{"field":"KEY","value":"A"}],"notes":"Removed parameter"}` )
+      ( `{"action":"record_set","table_name":"ZCFG","field_values":[{"field":"KEY","value":"A"}],"notes":""}` )
       ( `{"action":"record_set","table_name":"ZCFG","field_values":[{"field":"KEY","value":"A"}],"approval_required":false}` )
       ( `{"action":"record_set","table_name":"ZCFG","field_values":[{"field":"KEY","value":"A"}],"where":"1=1"}` )
       ( `{"action":"record_set","table_name":"ZCFG","field_values":[{"field":"KEY","value":"A"}],"transport":"DEVK900001","no_transport":true}` )
@@ -83,20 +85,20 @@ CLASS ltcl_customize IMPLEMENTATION.
     DATA(lo_service) = CAST zif_abgagt_recovery_service( cl_abap_testdouble=>create( 'ZIF_ABGAGT_RECOVERY_SERVICE' ) ).
     DATA(ls_result) = VALUE zif_abgagt_recovery_service=>ty_result( success = abap_true command = 'customize' operation = 'set'
       operation_id = '8ce3444a-0207-4b38-985f-04c22db1f133' status = 'APPLIED' item_count = 1
-      description = 'Reason' notes = 'PRIVATE' ).
+      description = 'Reason' ).
     cl_abap_testdouble=>configure_call( lo_service )->returning( ls_result ).
     DATA(ls_params) = VALUE zcl_abgagt_command_customize=>ty_customize_params( action = 'record_set' table_name = 'ZCFG'
       field_values = VALUE #( ( field = 'KEY' value = 'A' ) ) no_transport = abap_true
-      description = 'Reason' notes = 'PRIVATE' ).
+      description = 'Reason' ).
     lo_service->record( iv_command = 'customize' iv_operation = 'set'
       iv_request_json = /ui2/cl_json=>serialize( data = ls_params pretty_name = /ui2/cl_json=>pretty_mode-low_case )
-      is_annotations = VALUE #( description = 'Reason' notes = 'PRIVATE' ) ).
+      is_annotations = VALUE #( description = 'Reason' ) ).
     DATA(lo_command) = NEW zcl_abgagt_command_customize( lo_service ).
     DATA(lv_json) = lo_command->zif_abgagt_command~execute( ls_params ).
     cl_abap_unit_assert=>assert_char_cp( act = lv_json exp = '*"status":"APPLIED"*' ).
     cl_abap_unit_assert=>assert_false( xsdbool( lv_json CS 'approval_required' ) ).
     cl_abap_unit_assert=>assert_char_cp( act = lv_json exp = '*"description":"Reason"*' ).
-    cl_abap_unit_assert=>assert_false( xsdbool( lv_json CS 'PRIVATE' ) ).
+    cl_abap_unit_assert=>assert_false( xsdbool( lv_json CS '"notes"' ) ).
     cl_abap_testdouble=>verify_expectations( lo_service ).
   ENDMETHOD.
   METHOD typed_delete_dispatch.

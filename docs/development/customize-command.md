@@ -23,7 +23,7 @@ abapgit-agent customize ZTABLE_CONFIG --set KEY=MYAPP VALUE=active --transport D
 
 # Delete one entry, after confirmation in the normal conversation
 abapgit-agent customize ZTABLE_CONFIG --delete --key KEY=MYAPP --no-transport \
-  --description "Remove obsolete setting" --notes "Confirmed this exact key"
+  --description "Remove obsolete setting after confirming the exact key"
 
 # Delete a bounded batch
 abapgit-agent customize ZTABLE_CONFIG --delete --keys-file keys.json --no-transport --json
@@ -44,7 +44,6 @@ abapgit-agent operation recover --id <operation-id> --no-transport
 | `--transport <TRKORR>`, `-t` | No | Existing open customizing request/task with an owned modifiable task. |
 | `--no-transport` | No | Explicit local change where SAP policy permits it. |
 | `--description <text>` | No | Single-line label, at most 200 characters; retained in history. |
-| `--notes <text>` | No | At most 2000 characters; retained with the snapshot and disclosed only by explicit full preview. |
 | `--json` | No | One structured response; failures exit nonzero. |
 | `--help`, `-h` | No | Help without configuration or SAP access. |
 
@@ -81,7 +80,7 @@ Local packages or packages without transport recording do not require a transpor
 }
 ```
 
-Ordinary output excludes before/after rows and detailed notes. `APPLIED` means the change and snapshot committed together. A lost or malformed response after the POST reports `UNCERTAIN`; a timeout does not prove rollback. Inspect the returned ID before retrying. If no ID was received, first list `operation list --object-type TABU --object-name <table>` and inspect the relevant record. The CLI does not automatically repeat the change. Failures before the POST and definite backend rejections are not marked uncertain.
+Ordinary output excludes before/after rows. `APPLIED` means the change and snapshot committed together. A lost or malformed response after the POST reports `UNCERTAIN`; a timeout does not prove rollback. Inspect the returned ID before retrying. If no ID was received, first list `operation list --object-type TABU --object-name <table>` and inspect the relevant record. The CLI does not automatically repeat the change. Failures before the POST and definite backend rejections are not marked uncertain.
 
 ## Validation
 
@@ -129,7 +128,7 @@ abapgit-agent preview --objects ZTABLE_CONFIG
 - **Recovery:** deleted rows are reinserted only if their keys remain absent. Set recovery requires current state to equal the recorded after-state. No overwrite, arbitrary replacement rows or undo chain.
 - **Identity:** history targets table contents (`TABU`), not the table definition (`TABL`). External IDs remain hyphenated C36; storage uses a binary UUID.
 - **Repeat recovery:** already recovered items are skipped. Recovery updates the original record's recovered-item receipt, without another operation or a new retention deadline.
-- **Annotations:** description remains in history. Detailed notes live only in the intact eligible snapshot and are excluded from ordinary/list output.
+- **Description:** the optional description remains in history. `--notes` is not supported. Existing snapshots are not rewritten and remain recoverable.
 - **Retention:** default 90 days from the original commit. Existing SAP `TVARVC` parameter `ZABGAGT_RECOVERY_DAYS` (`TYPE=P`, `NUMB=0000`) accepts 1–36500 days or `UNTIL_ADMIN_PURGE`. Later settings do not shorten existing records. Housekeeping purges expired snapshots, not target rows or history. Normal SAP backups may retain older copies.
 
 ## Related Commands

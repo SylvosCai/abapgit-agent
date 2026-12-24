@@ -116,7 +116,8 @@ CLASS ltcl_recovery_service DEFINITION FINAL FOR TESTING DURATION SHORT RISK LEV
     METHODS selection_rejected FOR TESTING.
     METHODS source_is_immutable FOR TESTING.
     METHODS new_recovery_options FOR TESTING.
-    METHODS annotations_private FOR TESTING.
+    METHODS description_recorded FOR TESTING.
+    METHODS historical_notes_recoverable FOR TESTING RAISING cx_abap_message_digest.
     METHODS annotations_invalid FOR TESTING.
     METHODS corrupted_snapshot FOR TESTING.
     METHODS changed_description FOR TESTING.
@@ -132,6 +133,7 @@ CLASS ltcl_recovery_service DEFINITION FINAL FOR TESTING DURATION SHORT RISK LEV
     METHODS record_uncertainty FOR TESTING.
     METHODS recovery_uncertainty FOR TESTING.
     METHODS history_paging FOR TESTING.
+    METHODS history_applied_time FOR TESTING.
     METHODS history_identity_and_owner FOR TESTING.
     METHODS invalid_history FOR TESTING.
 ENDCLASS.
@@ -184,6 +186,7 @@ CLASS ltcl_recovery_service IMPLEMENTATION.
     cl_abap_unit_assert=>assert_equals( act = countries( ) exp = 0 ).
     cl_abap_unit_assert=>assert_equals( act = domain->apply_count exp = 1 ).
     cl_abap_unit_assert=>assert_equals( act = ls_result-recover_until exp = '2026-04-01T12:00:00.1234567Z' ).
+    cl_abap_unit_assert=>assert_equals( act = ls_result-applied_at exp = '2026-01-01T12:00:00.1234567Z' ).
     SELECT SINGLE op_id, payload, payload_sha, requested_by FROM zabgagt_op WHERE op_id = @( raw_id( ls_result-operation_id ) ) INTO @DATA(ls_row).
     cl_abap_unit_assert=>assert_equals( act = xstrlen( ls_row-op_id ) exp = 16 ).
     cl_abap_unit_assert=>assert_equals( act = ls_row-payload_sha exp = ls_result-digest ).
@@ -294,6 +297,7 @@ CLASS ltcl_recovery_service IMPLEMENTATION.
     cl_abap_unit_assert=>assert_equals( act = lv_after exp = lv_before ).
     cl_abap_unit_assert=>assert_equals( act = ls_recovered-digest exp = ls_original-digest ).
     cl_abap_unit_assert=>assert_equals( act = ls_recovered-recover_until exp = ls_original-recover_until ).
+    cl_abap_unit_assert=>assert_equals( act = ls_recovered-applied_at exp = ls_original-applied_at ).
   ENDMETHOD.
   METHOD new_recovery_options.
     DATA(ls_original) = record( ).
@@ -301,14 +305,41 @@ CLASS ltcl_recovery_service IMPLEMENTATION.
     DATA(ls_result) = service->recover( iv_operation_id = ls_original-operation_id iv_request_json = domain->policy_request ).
     cl_abap_unit_assert=>assert_true( ls_result-success ).
   ENDMETHOD.
-  METHOD annotations_private.
+  METHOD description_recorded.
     DATA(ls_result) = service->record( iv_command = 'probe' iv_operation = 'delete' iv_request_json = '{}'
-      is_annotations = VALUE #( description = ' Reason ' notes = 'PRIVATE' ) ).
+      is_annotations = VALUE #( description = ' Reason ' ) ).
     cl_abap_unit_assert=>assert_true( ls_result-success ).
     cl_abap_unit_assert=>assert_equals( act = ls_result-description exp = 'Reason' ).
-    cl_abap_unit_assert=>assert_initial( ls_result-notes ).
     DATA(ls_preview) = service->get_status( iv_operation_id = ls_result-operation_id iv_with_preview = abap_true ).
-    cl_abap_unit_assert=>assert_equals( act = ls_preview-notes exp = 'PRIVATE' ).
+    cl_abap_unit_assert=>assert_true( ls_preview-success ).
+    cl_abap_unit_assert=>assert_equals( act = ls_preview-description exp = 'Reason' ).
+    SELECT SINGLE payload FROM zabgagt_op WHERE op_id = @( raw_id( ls_result-operation_id ) ) INTO @DATA(lv_payload).
+    cl_abap_unit_assert=>assert_false( xsdbool( lv_payload CS '"notes"' OR lv_payload CS '"created_at"' ) ).
+  ENDMETHOD.
+  METHOD historical_notes_recoverable.
+    DATA(ls_original) = service->record( iv_command = 'probe' iv_operation = 'delete' iv_request_json = '{}'
+      is_annotations = VALUE #( description = 'Reason' ) ).
+    cl_abap_unit_assert=>assert_true( ls_original-success ).
+    DATA(lv_id) = raw_id( ls_original-operation_id ).
+    SELECT SINGLE payload FROM zabgagt_op WHERE op_id = @lv_id INTO @DATA(lv_payload).
+    REPLACE FIRST OCCURRENCE OF '"annotations":{"description":"Reason"}' IN lv_payload
+      WITH '"annotations":{"description":"Reason","notes":"Historical details"}'.
+    cl_abap_unit_assert=>assert_equals( act = sy-subrc exp = 0 ).
+    lv_payload = replace( val = lv_payload sub = '{' with = '{"created_at":20260101120000.1234567,' occ = 1 ).
+    cl_abap_message_digest=>calculate_hash_for_raw(
+      EXPORTING if_algorithm = 'SHA256' if_data = cl_abap_message_digest=>string_to_xstring( lv_payload )
+      IMPORTING ef_hashstring = DATA(lv_digest) ).
+    lv_digest = to_lower( lv_digest ).
+    UPDATE zabgagt_op SET payload = @lv_payload, payload_sha = @lv_digest WHERE op_id = @lv_id.
+    COMMIT WORK AND WAIT.
+    DATA(ls_preview) = service->get_status( iv_operation_id = ls_original-operation_id iv_with_preview = abap_true ).
+    cl_abap_unit_assert=>assert_true( ls_preview-success ).
+    DATA(ls_recovered) = service->recover( iv_operation_id = ls_original-operation_id iv_request_json = '{}' ).
+    cl_abap_unit_assert=>assert_true( ls_recovered-success ).
+    cl_abap_unit_assert=>assert_equals( act = countries( ) exp = 2 ).
+    SELECT SINGLE payload, payload_sha FROM zabgagt_op WHERE op_id = @lv_id INTO @DATA(ls_stored).
+    cl_abap_unit_assert=>assert_equals( act = ls_stored-payload exp = lv_payload ).
+    cl_abap_unit_assert=>assert_equals( act = ls_stored-payload_sha exp = lv_digest ).
   ENDMETHOD.
   METHOD annotations_invalid.
     DATA(ls_result) = service->record( iv_command = 'probe' iv_operation = 'delete' iv_request_json = '{}'
@@ -348,7 +379,7 @@ CLASS ltcl_recovery_service IMPLEMENTATION.
     cl_abap_unit_assert=>assert_equals( act = ls_result-code exp = 'RECOVERY_EXPIRED' ).
     DATA(ls_preview) = service->get_status( iv_operation_id = ls_original-operation_id iv_with_preview = abap_true ).
     cl_abap_unit_assert=>assert_equals( act = ls_preview-code exp = 'RECOVERY_EXPIRED' ).
-    cl_abap_unit_assert=>assert_initial( ls_preview-notes ).
+    cl_abap_unit_assert=>assert_initial( ls_preview-preview ).
   ENDMETHOD.
   METHOD housekeeping_admin.
     DATA(ls_result) = service->housekeeping( ).
@@ -450,14 +481,30 @@ CLASS ltcl_recovery_service IMPLEMENTATION.
     DATA(lv_newer) = raw_id( '8ce3444a-0207-4b38-985f-04c22db1f132' ).
     DATA lt_rows TYPE STANDARD TABLE OF zabgagt_op WITH EMPTY KEY.
     lt_rows = VALUE #(
-      ( op_id = lv_older requested_by = sy-uname created_at = lcl_recovery_test_state=>now target_kind = 'TABU' target_name = 'ZCFG' description = 'Older' status = 'APPLIED' item_count = 1 backup_state = 'AVAILABLE' recover_until = '20251201120000' )
-      ( op_id = lv_newer requested_by = sy-uname created_at = lcl_recovery_test_state=>now target_kind = 'TABU' target_name = 'ZCFG' description = 'Newer' status = 'RECOVERED' item_count = 1 backup_state = 'PURGED' ) ).
+      ( op_id = lv_older requested_by = sy-uname applied_at = lcl_recovery_test_state=>now target_kind = 'TABU' target_name = 'ZCFG' description = 'Older' status = 'APPLIED' item_count = 1 backup_state = 'AVAILABLE' recover_until = '20251201120000' )
+      ( op_id = lv_newer requested_by = sy-uname applied_at = lcl_recovery_test_state=>now target_kind = 'TABU' target_name = 'ZCFG' description = 'Newer' status = 'RECOVERED' item_count = 1 backup_state = 'PURGED' ) ).
     environment->insert_test_data( lt_rows ).
     DATA(ls_page) = service->list( iv_object_type = 'tabu' iv_object_name = 'zcfg' iv_limit = 1 ).
     cl_abap_unit_assert=>assert_true( ls_page-success ).
     cl_abap_unit_assert=>assert_equals( act = ls_page-items[ 1 ]-description exp = 'Newer' ).
     DATA(ls_next) = service->list( iv_object_type = 'TABU' iv_object_name = 'ZCFG' iv_limit = 1 iv_before_id = ls_page-next_before ).
     cl_abap_unit_assert=>assert_equals( act = ls_next-items[ 1 ]-backup_state exp = 'EXPIRED' ).
+    cl_abap_unit_assert=>assert_initial( ls_next-next_before ).
+  ENDMETHOD.
+  METHOD history_applied_time.
+    DATA(lv_newer) = raw_id( '8ce3444a-0207-4b38-985f-04c22db1f131' ).
+    DATA(lv_older) = raw_id( '8ce3444a-0207-4b38-985f-04c22db1f132' ).
+    DATA lt_rows TYPE STANDARD TABLE OF zabgagt_op WITH EMPTY KEY.
+    lt_rows = VALUE #(
+      ( op_id = lv_newer requested_by = sy-uname applied_at = '20260102120000.1234567' target_kind = 'TABU' target_name = 'ZCFG' description = 'Newer' item_count = 1 )
+      ( op_id = lv_older requested_by = sy-uname applied_at = '20260101120000.1234567' target_kind = 'TABU' target_name = 'ZCFG' description = 'Older' item_count = 1 ) ).
+    environment->insert_test_data( lt_rows ).
+    DATA(ls_page) = service->list( iv_object_type = 'TABU' iv_limit = 1 ).
+    cl_abap_unit_assert=>assert_true( ls_page-success ).
+    cl_abap_unit_assert=>assert_equals( act = ls_page-items[ 1 ]-description exp = 'Newer' ).
+    cl_abap_unit_assert=>assert_equals( act = ls_page-items[ 1 ]-applied_at exp = '2026-01-02T12:00:00.1234567Z' ).
+    DATA(ls_next) = service->list( iv_object_type = 'TABU' iv_limit = 1 iv_before_id = ls_page-next_before ).
+    cl_abap_unit_assert=>assert_equals( act = ls_next-items[ 1 ]-description exp = 'Older' ).
     cl_abap_unit_assert=>assert_initial( ls_next-next_before ).
   ENDMETHOD.
   METHOD history_identity_and_owner.

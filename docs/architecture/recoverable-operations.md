@@ -78,13 +78,13 @@ One unbuffered client-dependent `ZABGAGT_OP` row stores the whole bounded operat
 | `MANDT`, `OP_ID` | Client and binary identity |
 | `COMMAND`, `OPERATION`, `ADAPTER_VERSION` | Owning implementation and compatibility |
 | `TARGET_KIND`, `TARGET_NAME`, `TARGET_SUMMARY`, `ITEM_COUNT` | Canonical identity and audit summary |
-| `DESCRIPTION`, `CREATED_AT`, `REQUESTED_BY`, `APPLIED_AT` | Searchable label, ownership and execution times |
+| `DESCRIPTION`, `REQUESTED_BY`, `APPLIED_AT` | Searchable label, ownership and the single execution timestamp |
 | `STATUS`, `RECEIPT` | Recorded outcome and original/recovered item IDs |
 | `PAYLOAD`, `PAYLOAD_SHA` | Immutable typed before/after envelope and SHA-256 |
 | `RETENTION_MODE`, `RETENTION_DAYS`, `RECOVER_UNTIL` | Frozen recovery guarantee |
 | `BACKUP_STATE`, `PURGED_AT`, `PURGED_BY` | Availability and purge audit |
 
-`PAYLOAD` binds ID, owner/client, command, adapter version, creation time, annotations, policy and typed domain snapshot. Hash exact immutable UTF-8 bytes with SHA-256; unavailable hashing fails closed. Verify hash and header/payload identity before recovery or full preview. Do not compare snapshots using presentation JSON or weak prefix/length fingerprints.
+`PAYLOAD` binds ID, owner/client, command, adapter version, description, policy and typed domain snapshot. Hash exact immutable UTF-8 bytes with SHA-256; unavailable hashing fails closed. Verify hash and header/payload identity before recovery or full preview. Do not compare snapshots using presentation JSON or weak prefix/length fingerprints.
 
 `RECEIPT` holds original item IDs, already recovered IDs and the latest domain execution receipt. Validate counts, uniqueness and membership, and compare original IDs with the intact hashed snapshot. Target compensation and recovered-item updates are atomic. Receipt data is execution/audit metadata, not another recovery payload.
 
@@ -104,10 +104,10 @@ Default retention is 90 days from the original successful commit, with 100 items
 
 Expiry immediately blocks new recovery even before physical housekeeping. Administrator-only housekeeping defaults to dry-run, locks/rechecks each timed candidate, clears only payload, keeps metadata/receipt/status and reports failures. Untimed records are not automatic candidates; no arbitrary early-purge option or hold workflow is exposed. A trusted scheduler may invoke housekeeping independently, never as an untrusted PR stage.
 
-Description remains in history. Detailed notes expire with the snapshot and appear only in successful explicit full previews. History reads audit columns only, with own-user/client filtering, stable timestamp/binary-ID paging and no payload scan. Do not disclose rows/notes in ordinary command output or shared logs. Normal SAP backups may retain older data.
+Description remains in history; there is no separate notes parameter or response field. Historical snapshot bytes, including any old notes, are not rewritten: verify their original hash and recover them normally. `APPLIED_AT` is the single operation timestamp, set after the domain change and before atomic commit; retention and history ordering use it. Recovery does not change it. History reads audit columns only, with own-user/client filtering, stable applied-time/binary-ID paging and no payload scan. Do not disclose snapshot data in ordinary command output or shared logs. Normal SAP backups may retain older data.
 
 ## Contracts and verification
 
 Protocol 2 advertises `list`, `show`, `recover`, `housekeeping` and the supported domain operations. Customize accepts `record_set` / `record_delete`; recover accepts the original `operation_id`, optional stable `item_ids` and new transport/local options. Unknown legacy actions and workflow flags fail before writing.
 
-Verification must cover atomic target/journal rollback, immutable capture, complete keys/typed values, successful record, direct all/subset recovery, no-overwrite conflicts, duplicate recovery, changed policy/schema, corrupted payload/outcome, expiry/purge races, ownership, bounded metadata history, annotations/privacy and uncertain responses. Native ABAP, mocked CLI and real local fixture checks are different evidence. Builds, lint, tests and exact-commit CI belong in the final verification reference; documentation itself is not runtime proof.
+Verification must cover atomic target/journal rollback, immutable capture, complete keys/typed values, successful record, direct all/subset recovery, no-overwrite conflicts, duplicate recovery, changed policy/schema, corrupted payload/outcome, expiry/purge races, ownership, bounded metadata history, description validation, historical snapshot compatibility, privacy and uncertain responses. Native ABAP, mocked CLI and real local fixture checks are different evidence. Builds, lint, tests and exact-commit CI belong in the final verification reference; documentation itself is not runtime proof.

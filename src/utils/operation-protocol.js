@@ -21,14 +21,10 @@ async function checkOperationProtocol(http, command, operation, requiredAction, 
 }
 
 function operationAnnotations(options) {
-  const result = {};
-  for (const [flag, limit, controls] of [['--description', 200, /[\x00-\x1f\x7f]/], ['--notes', 2000, /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/]]) {
-    const value = options[flag];
-    if (value === undefined) continue;
-    if (typeof value !== 'string' || !value.trim() || value.length > limit || controls.test(value)) throw new Error(`${flag} requires nonempty text of at most ${limit} characters without unsafe controls`);
-    result[flag.slice(2)] = flag === '--description' ? value.trim() : value;
-  }
-  return result;
+  const description = options['--description'];
+  if (description === undefined) return {};
+  if (typeof description !== 'string' || !description.trim() || description.length > 200 || /[\x00-\x1f\x7f]/.test(description)) throw new Error('--description requires nonempty text of at most 200 characters without unsafe controls');
+  return { description: description.trim() };
 }
 
 module.exports = { operationPath, checkOperationProtocol, operationAnnotations };

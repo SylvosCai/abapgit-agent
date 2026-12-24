@@ -41,7 +41,7 @@ A subcommand is required. Help works without configuration or SAP access.
 | `--limit <n>` | List | Page size 1–100; default 20 |
 | `--before <uuid>` | List | Cursor from the last returned item |
 | `--id <uuid>` | Show/recover | Original hyphenated operation ID |
-| `--preview` | Show | Explicitly disclose the complete captured snapshot and eligible notes |
+| `--preview` | Show | Explicitly disclose the complete captured snapshot |
 | `--items <id> ...` | Restore | Unique stable item IDs; omission selects all original items |
 | `--transport <TRKORR>` | Restore | New existing request/task where supported |
 | `--no-transport` | Restore | Explicit local recovery where current SAP policy permits it |
@@ -54,13 +54,13 @@ Reject unknown/duplicate flags, missing values, empty/duplicate item selections 
 
 ## List and show
 
-List requires type, name or both; both filters mean AND. It returns your records in the selected client, newest creation time and binary ID first, without loading rows or detailed notes. Every item reports its actual type/name. Customize uses `TABU` for contents; `TABL` is a different definition target. There is no table alias or legacy-summary scan.
+List requires type, name or both; both filters mean AND. It returns your records in the selected client, newest applied time and binary ID first, without loading snapshot data. Every item reports its actual type/name. Customize uses `TABU` for contents; `TABL` is a different definition target. There is no table alias or legacy-summary scan.
 
 The cursor must match the supplied filters and user. Expired/purged records remain discoverable, and empty history is successful. No total count, cross-user/client search or unbounded pagination is provided.
 
-Show returns identity, description, execution outcome, counts, original/recovered item IDs and recovery availability. `--preview` additionally verifies integrity and a supported renderer, then discloses every captured item exactly once. Missing/duplicate/mismatched items fail rather than displaying a sample. The initial renderer is `table_rows` version 1 with `data_json.items`; the CLI expands this JSON into structured preview data.
+Show returns identity, description, execution outcome, `applied_at`, counts, original/recovered item IDs and recovery availability. `APPLIED_AT` is the single journal timestamp, set after the change and before atomic commit; retention and history use it, and recovery leaves it unchanged. `--preview` additionally verifies integrity and a supported renderer, then discloses every captured item exactly once. Missing/duplicate/mismatched items fail rather than displaying a sample. The initial renderer is `table_rows` version 1 with `data_json.items`; the CLI expands this JSON into structured preview data.
 
-Descriptions remain in history. Detailed notes remain only with an intact eligible payload and are returned solely by successful explicit full preview. Never capture sensitive previews in shared CI logs. Ordinary output strips accidentally included notes/rows and escapes terminal controls.
+Descriptions remain in history. There is no separate notes parameter or response field. Historical snapshots are kept unchanged and remain recoverable. Never capture sensitive previews in shared CI logs. Ordinary output strips snapshot data and escapes terminal controls.
 
 ## Direct recovery
 
@@ -78,7 +78,7 @@ After a lost response, inspect/retry the same recovery ID rather than assuming r
 
 ## Housekeeping
 
-Default to dry-run. Explicit execution locks each timed candidate, rechecks its original deadline, and clears only the snapshot/notes while recording purge audit. It never deletes target rows, operation metadata or receipts and never performs recovery. Record status remains separate from `AVAILABLE`, `EXPIRED` or `PURGED` backup availability.
+Default to dry-run. Explicit execution locks each timed candidate, rechecks its original deadline, and clears only the snapshot while recording purge audit. It never deletes target rows, operation metadata or receipts and never performs recovery. Record status remains separate from `AVAILABLE`, `EXPIRED` or `PURGED` backup availability.
 
 Default retention is 90 days from the original commit. Existing SAP `TVARVC` parameter `ZABGAGT_RECOVERY_DAYS` (`TYPE=P`, `NUMB=0000`) accepts 1–36500 days or `UNTIL_ADMIN_PURGE`; malformed/ambiguous values fail. Later settings do not shorten existing guarantees. Untimed records are not automatic purge candidates; no arbitrary early-purge or hold workflow is exposed. SAP backups may retain older copies.
 

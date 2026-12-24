@@ -84,13 +84,13 @@ function runCustomizeTests(repoRoot, { printSubHeader, printInfo, printSuccess, 
       const conflict = operation('recover', source.operation_id, ['--no-transport']); check(conflict.exitCode !== 0 && conflict.data?.code === 'RECOVERY_CONFLICT' && value(keys[0]) === 'collision', 'Recovery overwrote recreated data');
       record(['--delete', '--key', `KEY_FIELD=${keys[0]}`]); recover(source); check(value(keys[0]) === 'hello', 'Original row not recovered');
     });
-    test('description is searchable and detailed notes require explicit preview', () => {
-      const source = record(['--set', `KEY_FIELD=${keys[0]}`, 'VALUE_FIELD=hello', '--description', 'Direct fixture change', '--notes', 'Private fixture reason']);
+    test('description identifies the operation in history, summary and preview', () => {
+      const source = record(['--set', `KEY_FIELD=${keys[0]}`, 'VALUE_FIELD=hello', '--description', 'Direct fixture change']);
       const history = requireResult(runAgent(agentBin, workspace, 'operation', ['list', '--object-type', 'TABU', '--object-name', TEST_TABLE]));
       check(history.items.some(item => item.operation_id === source.operation_id && item.description === 'Direct fixture change'), 'Record not found in history');
-      check(!JSON.stringify(history).includes('Private fixture reason'), 'History leaked detailed notes');
-      const summary = requireResult(operation('show', source.operation_id)); check(summary.notes === undefined, 'Summary leaked detailed notes');
-      check(snapshot(source).notes === 'Private fixture reason', 'Explicit preview lost notes');
+      const summary = requireResult(operation('show', source.operation_id));
+      check(summary.description === 'Direct fixture change', 'Summary lost description');
+      check(snapshot(source).description === 'Direct fixture change', 'Explicit preview lost description');
     });
     test('one batch deletion supports direct subset recovery on the same ID', () => {
       record(['--set', `KEY_FIELD=${keys[1]}`, 'VALUE_FIELD=second']);

@@ -16,7 +16,6 @@ CLASS zcl_abgagt_command_customize DEFINITION PUBLIC FINAL CREATE PUBLIC.
              transport TYPE string,
              no_transport TYPE abap_bool,
              description TYPE string,
-             notes TYPE string,
            END OF ty_customize_params.
     METHODS constructor IMPORTING io_service TYPE REF TO zif_abgagt_recovery_service OPTIONAL.
     CLASS-METHODS parse_params
@@ -111,7 +110,7 @@ CLASS zcl_abgagt_command_customize IMPLEMENTATION.
         lv_dispatched = abap_true.
         DATA(ls_result) = mo_service->record( iv_command = 'customize' iv_operation = lv_operation
           iv_request_json = /ui2/cl_json=>serialize( data = ls_params pretty_name = /ui2/cl_json=>pretty_mode-low_case )
-          is_annotations = VALUE #( description = ls_params-description notes = ls_params-notes ) ).
+          is_annotations = VALUE #( description = ls_params-description ) ).
         rv_result = zcl_abgagt_command_operation=>serialize_result( is_result = ls_result iv_with_preview = abap_false ).
       CATCH zcx_abapgit_exception INTO DATA(lx_request).
         DATA ls_error TYPE zif_abgagt_recovery_service=>ty_result.
@@ -178,7 +177,7 @@ CLASS zcl_abgagt_command_customize IMPLEMENTATION.
                   zcx_abapgit_exception=>raise( 'INVALID_REQUEST: duplicate member' ).
                 ENDIF.
                 DATA(lv_type) = SWITCH string( lv_member
-                  WHEN 'action' OR 'table_name' OR 'transport' OR 'description' OR 'notes' THEN 'str'
+                  WHEN 'action' OR 'table_name' OR 'transport' OR 'description' THEN 'str'
                   WHEN 'no_transport' THEN 'bool'
                   WHEN 'field_values' OR 'keys' THEN 'array' ELSE '' ).
                 IF lv_type IS INITIAL OR lo_open->qname-name <> lv_type.

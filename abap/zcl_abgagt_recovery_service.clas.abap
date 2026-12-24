@@ -12,7 +12,6 @@ CLASS zcl_abgagt_recovery_service DEFINITION PUBLIC FINAL CREATE PUBLIC.
              adapter_version TYPE i,
              client TYPE mandt,
              requested_by TYPE syuname,
-             created_at TYPE timestampl,
              annotations TYPE zif_abgagt_recovery_service=>ty_annotations,
              policy TYPE zif_abgagt_recoverable=>ty_policy,
              proposal TYPE zif_abgagt_recoverable=>ty_proposal,
@@ -172,7 +171,7 @@ CLASS zcl_abgagt_recovery_service IMPLEMENTATION.
     ENDIF.
     DATA(lv_uuid) = uuid_to_raw( iv_operation_id ).
     SELECT SINGLE mandt, op_id, command, operation, adapter_version, status,
-      item_count, target_summary, target_kind, target_name, description, created_at, requested_by,
+      item_count, target_summary, target_kind, target_name, description, requested_by,
       applied_at, payload, payload_sha, receipt, backup_state, recover_until,
       retention_mode, retention_days, purged_at, purged_by
       FROM zabgagt_op WHERE op_id = @lv_uuid
@@ -201,7 +200,6 @@ CLASS zcl_abgagt_recovery_service IMPLEMENTATION.
        OR rs_envelope-command <> is_row-command OR rs_envelope-operation <> is_row-operation
        OR rs_envelope-adapter_version <> is_row-adapter_version
        OR rs_envelope-client <> sy-mandt OR rs_envelope-requested_by <> is_row-requested_by
-       OR rs_envelope-created_at <> is_row-created_at
        OR rs_envelope-proposal-item_count <> is_row-item_count
        OR rs_envelope-proposal-target_summary <> is_row-target_summary
        OR rs_envelope-proposal-target_kind <> is_row-target_kind
@@ -215,14 +213,12 @@ CLASS zcl_abgagt_recovery_service IMPLEMENTATION.
 
   METHOD normalize_annotations.
     rs_annotations = is_annotations.
-    IF strlen( is_annotations-description ) > 200 OR strlen( is_annotations-notes ) > 2000
-       OR contains( val = is_annotations-description pcre = `[\x00-\x1f\x7f]` )
-       OR contains( val = is_annotations-notes pcre = `[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]` ).
+    IF strlen( is_annotations-description ) > 200
+       OR contains( val = is_annotations-description pcre = `[\x00-\x1f\x7f]` ).
       zcx_abapgit_exception=>raise( 'INVALID_REQUEST: annotations exceed text limits or contain unsafe controls' ).
     ENDIF.
     rs_annotations-description = shift_right( val = shift_left( val = is_annotations-description ) ).
-    IF ( is_annotations-description IS NOT INITIAL AND rs_annotations-description IS INITIAL )
-       OR ( is_annotations-notes IS NOT INITIAL AND matches( val = is_annotations-notes pcre = `\s*` ) ).
+    IF is_annotations-description IS NOT INITIAL AND rs_annotations-description IS INITIAL.
       zcx_abapgit_exception=>raise( 'INVALID_REQUEST: supplied annotations must not be blank' ).
     ENDIF.
   ENDMETHOD.
@@ -279,7 +275,7 @@ CLASS zcl_abgagt_recovery_service IMPLEMENTATION.
       item_count = is_envelope-proposal-item_count target_summary = is_envelope-proposal-target_summary
       target_kind = is_envelope-proposal-target_kind target_name = is_envelope-proposal-target_name
       description = is_envelope-annotations-description
-      created_at = is_envelope-created_at requested_by = sy-uname
+      requested_by = sy-uname
       backup_state = 'AVAILABLE'
       retention_mode = is_envelope-policy-retention_mode
       retention_days = is_envelope-policy-retention_days ).
@@ -423,7 +419,7 @@ CLASS zcl_abgagt_recovery_service IMPLEMENTATION.
       target_summary = is_row-target_summary item_count = is_row-item_count
       target_kind = CONV #( is_row-target_kind ) target_name = is_row-target_name description = is_row-description
       recovery_policy = VALUE #( mode = CONV #( is_row-retention_mode ) days = is_row-retention_days )
-      executed_at = format_time( is_row-applied_at ) backup_state = is_row-backup_state
+      applied_at = format_time( is_row-applied_at ) backup_state = is_row-backup_state
       recover_until = format_time( is_row-recover_until ) digest = is_row-payload_sha
       receipt_json = `` ).
     IF is_row-status <> 'APPLIED' AND is_row-status <> 'RECOVERED'.
@@ -518,7 +514,7 @@ CLASS zcl_abgagt_recovery_service IMPLEMENTATION.
         DATA(lv_has_before) = xsdbool( iv_before_id IS NOT INITIAL ).
         DATA lv_before_at TYPE timestampl.
         IF lv_has_before = abap_true.
-          SELECT SINGLE created_at FROM zabgagt_op
+          SELECT SINGLE applied_at FROM zabgagt_op
             WHERE op_id = @lv_before AND requested_by = @sy-uname
               AND ( @lv_type = '' OR target_kind = @lv_type )
               AND ( @lv_name = '' OR target_name = @lv_name )
@@ -529,14 +525,14 @@ CLASS zcl_abgagt_recovery_service IMPLEMENTATION.
         ENDIF.
         DATA(lv_count) = iv_limit + 1.
         SELECT op_id, command, operation, target_kind, target_name, description, status, item_count,
-               created_at, backup_state, recover_until
+               applied_at, backup_state, recover_until
           FROM zabgagt_op
           WHERE requested_by = @sy-uname
             AND ( @lv_type = '' OR target_kind = @lv_type )
             AND ( @lv_name = '' OR target_name = @lv_name )
-            AND ( @lv_has_before = @abap_false OR created_at < @lv_before_at
-                 OR ( created_at = @lv_before_at AND op_id < @lv_before ) )
-          ORDER BY created_at DESCENDING, op_id DESCENDING
+            AND ( @lv_has_before = @abap_false OR applied_at < @lv_before_at
+                 OR ( applied_at = @lv_before_at AND op_id < @lv_before ) )
+          ORDER BY applied_at DESCENDING, op_id DESCENDING
           INTO TABLE @DATA(lt_rows) UP TO @lv_count ROWS.
         DATA(lv_now) = get_now( ).
         LOOP AT lt_rows INTO DATA(ls_row) TO iv_limit.
@@ -545,7 +541,7 @@ CLASS zcl_abgagt_recovery_service IMPLEMENTATION.
             operation = CONV string( ls_row-operation )
             object_type = ls_row-target_kind object_name = ls_row-target_name description = ls_row-description status = ls_row-status
             item_count = ls_row-item_count
-            created_at = format_time( ls_row-created_at ) backup_state = ls_row-backup_state
+            applied_at = format_time( ls_row-applied_at ) backup_state = ls_row-backup_state
             recover_until = format_time( ls_row-recover_until ) ).
           IF ls_row-backup_state = 'AVAILABLE' AND ls_row-recover_until IS NOT INITIAL AND lv_now >= ls_row-recover_until.
             ls_item-backup_state = 'EXPIRED'.
@@ -577,7 +573,7 @@ CLASS zcl_abgagt_recovery_service IMPLEMENTATION.
         DATA(ls_proposal) = lo_adapter->prepare( iv_operation = iv_operation iv_request_json = iv_request_json ).
         DATA(ls_envelope) = VALUE ty_envelope( command = to_lower( iv_command ) operation = iv_operation
           adapter_version = ls_policy-adapter_version client = sy-mandt requested_by = sy-uname
-          created_at = get_now( ) policy = ls_policy proposal = ls_proposal annotations = ls_annotations ).
+          policy = ls_policy proposal = ls_proposal annotations = ls_annotations ).
         DATA(ls_row) = store_record( ls_envelope ).
         rs_result-operation_id = uuid_to_text( ls_row-op_id ).
         rs_result-conflicts = lo_adapter->validate_execution( iv_operation = iv_operation is_proposal = ls_proposal ).
@@ -630,7 +626,6 @@ CLASS zcl_abgagt_recovery_service IMPLEMENTATION.
           DATA(lo_adapter) = get_adapter( ls_envelope-command ).
           rs_result-preview = lo_adapter->describe(
             iv_operation = ls_envelope-operation is_proposal = ls_envelope-proposal ).
-          rs_result-notes = ls_envelope-annotations-notes.
         ENDIF.
       CATCH cx_root INTO DATA(lx_error).
         set_error( EXPORTING ix_error = lx_error CHANGING cs_result = rs_result ).

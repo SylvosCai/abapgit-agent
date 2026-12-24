@@ -1,7 +1,6 @@
 INTERFACE zif_abgagt_recovery_service PUBLIC.
   TYPES: BEGIN OF ty_annotations,
            description TYPE string,
-           notes TYPE string,
          END OF ty_annotations.
   TYPES: BEGIN OF ty_retention,
            mode TYPE string,
@@ -20,13 +19,12 @@ INTERFACE zif_abgagt_recovery_service PUBLIC.
            target_kind TYPE string,
            target_name TYPE string,
            description TYPE string,
-           notes TYPE string,
            target_summary TYPE string,
            item_count TYPE i,
            item_ids TYPE zif_abgagt_recoverable=>ty_item_ids,
            recovery_options TYPE zif_abgagt_recoverable=>ty_recovery_options,
            recovered_item_ids TYPE zif_abgagt_recoverable=>ty_item_ids,
-           executed_at TYPE string,
+           applied_at TYPE string,
            backup_state TYPE string,
            recover_until TYPE string,
            digest TYPE string,
@@ -56,7 +54,7 @@ INTERFACE zif_abgagt_recovery_service PUBLIC.
            description TYPE string,
            status TYPE string,
            item_count TYPE i,
-           created_at TYPE string,
+           applied_at TYPE string,
            backup_state TYPE string,
            recover_until TYPE string,
          END OF ty_history_item.
