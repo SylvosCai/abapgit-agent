@@ -3,7 +3,13 @@
 const { operationPath, checkOperationProtocol } = require('../utils/operation-protocol');
 const isUuid = value => typeof value === 'string' && value.length === 36 && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 const isTransport = value => typeof value === 'string' && value.length === 10 && /^[A-Z0-9]{3}K[0-9]{6}$/.test(value);
-const safe = value => JSON.stringify(String(value)).slice(1, -1);
+const escapeControls = value => value.replace(/[\x7f-\x9f\u2028\u2029]/g, character => `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`);
+const safe = value => escapeControls(JSON.stringify(String(value)).slice(1, -1));
+const utc = value => typeof value === 'string' && Number.isFinite(Date.parse(value)) ? new Date(value).toISOString().replace('T', ' ').replace(/(?:\.000)?Z$/, ' UTC') : safe(value);
+// printf keeps control-bearing filters copyable without emitting terminal controls.
+const shellQuote = value => /[\x7f-\x9f\u2028\u2029]/.test(value)
+  ? `"$(printf '%b' '${[...Buffer.from(value)].map(byte => `\\0${byte.toString(8).padStart(3, '0')}`).join('')}')"`
+  : `'${value.replace(/'/g, "'\\''")}'`;
 
 module.exports = {
   name: 'operation',
@@ -41,10 +47,35 @@ No --yes, --force, approval/review flag or raw-journal import is available.
         console.error(`❌ ${safe(result.code || 'EXECUTION_ERROR')}: ${safe(result.error || 'Operation failed')}`);
         if (result.operation_id) console.error(`   Operation: ${safe(result.operation_id)}`);
       } else if (action === 'list') {
-        console.log(`Operations for ${safe(result.object_type || 'all types')} ${safe(result.object_name || 'all names')} (${result.items.length}):`);
-        for (const item of result.items) console.log(`   ${item.operation_id}  ${safe(item.object_type)} ${safe(item.object_name)}  ${safe(item.applied_at)}  ${safe(item.status)}  ${safe(item.operation)}  ${item.item_count} items  ${safe(item.backup_state)}${item.description ? `  ${safe(item.description)}` : ''}`);
-        const filters = [result.object_type && `--object-type ${result.object_type}`, result.object_name && `--object-name '${result.object_name.replace(/'/g, "'\\''")}'`].filter(Boolean).join(' ');
-        if (result.next_before) console.log(`   Next: abapgit-agent operation list ${filters} --limit ${payload.limit} --before ${result.next_before}`);
+        console.log(`📋 Recorded operations (${result.items.length} shown)`);
+        console.log(`   Filter: ${result.object_type && result.object_name ? `${safe(result.object_type)} ${safe(result.object_name)}` : result.object_type ? `type=${safe(result.object_type)}` : `name=${safe(result.object_name)}`}`);
+        if (result.items.length) console.log('   Order: newest applied first');
+        else console.log('\nNo recorded operations found for these filters.');
+        // Let the terminal wrap full names and descriptions rather than truncating them.
+        for (const [index, item] of result.items.entries()) {
+          console.log(`\n${index + 1}. ${safe(item.object_type)} ${safe(item.object_name)} — ${safe(item.command)} ${safe(item.operation)}`);
+          if (item.description) console.log(`   Description: ${safe(item.description)}`);
+          console.log(`   ID: ${item.operation_id}`);
+          console.log(`   Applied: ${utc(item.applied_at)}`);
+          console.log(`   Status: ${safe(item.status)}  Items: ${item.item_count}  Backup: ${safe(item.backup_state)}`);
+        }
+        const filters = [result.object_type && `--object-type ${result.object_type}`, result.object_name && `--object-name ${shellQuote(result.object_name)}`].filter(Boolean).join(' ');
+        if (result.next_before) console.log(`\nNext page:\n   abapgit-agent operation list ${filters} --limit ${payload.limit} --before ${result.next_before}`);
+      } else if (action === 'show') {
+        console.log('📋 Recorded operation');
+        console.log(`   ID: ${safe(result.operation_id)}`);
+        const command = [result.command, result.operation].filter(Boolean).map(safe).join(' ');
+        if (command) console.log(`   Command: ${command}`);
+        console.log(`   Target: ${result.target_kind && result.target_name ? `${safe(result.target_kind)} ${safe(result.target_name)}` : safe(result.target_summary)}`);
+        if (result.description) console.log(`   Description: ${safe(result.description)}`);
+        if (result.applied_at) console.log(`   Applied: ${utc(result.applied_at)}`);
+        console.log(`   Status: ${safe(result.status)}`);
+        console.log(`   Items: ${result.item_count}${Array.isArray(result.item_ids) ? `  Item IDs: ${result.item_ids.map(safe).join(', ') || 'none'}` : ''}`);
+        if (Array.isArray(result.recovered_item_ids)) console.log(`   Recovered item IDs: ${result.recovered_item_ids.map(safe).join(', ') || 'none'}`);
+        if (result.backup_state) console.log(`   Backup: ${safe(result.backup_state)}`);
+        if (result.recover_until === null) console.log('   Recover until: no automatic expiry');
+        else if (result.recover_until) console.log(`   Recover until: ${utc(result.recover_until)}`);
+        if (result.preview) console.log(`Snapshot:\n${escapeControls(JSON.stringify(result.preview, null, 2))}`);
       } else if (action === 'housekeeping') {
         console.log(`✅ Housekeeping${result.dry_run ? ' (dry run)' : ''}: eligible ${result.eligible}, purged ${result.purged}, skipped ${result.skipped}, failed ${result.failed}`);
       } else {
