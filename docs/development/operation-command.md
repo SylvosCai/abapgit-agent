@@ -90,16 +90,17 @@ Default retention is 90 days from the original applied time. Later retention set
 1. TABU ZTABLE_CONFIG — customize delete
    Description: Remove obsolete settings
    ID: 8ce3444a-0207-4b38-985f-04c22db1f133
-   Applied: 2026-12-24 10:30:00 UTC
+   Applied: 2026-12-24 18:30:00 UTC+08:00
    Status: APPLIED  Items: 2  Backup: AVAILABLE
 
 2. TABU ZTABLE_CONFIG — customize set
+   Description: —
    ID: 8ce3444a-0207-4b38-985f-04c22db1f134
-   Applied: 2026-12-23 09:15:00 UTC
+   Applied: 2026-12-23 17:15:00 UTC+08:00
    Status: RECOVERED  Items: 1  Backup: AVAILABLE
 ```
 
-Each record is a labelled block with the full operation ID, actual type/name and command/action. Empty descriptions are omitted. Long names and descriptions are not truncated; the terminal wraps them. Applied times use UTC, and terminal control characters are escaped. List numbering is for reading only and is not a recovery item ID.
+Each record is a labelled block with the full operation ID, actual type/name and command/action. Empty descriptions are displayed as `Description: —`; no description is invented for historical records. Long names and descriptions are not truncated; the terminal wraps them. Human-readable times use the CLI machine's local timezone with an explicit UTC offset (the examples use UTC+08:00); stored timestamps and JSON output are unchanged. Terminal control characters are escaped. List numbering is for reading only and is not a recovery item ID.
 
 For type-only filtering, display `Filter: type=TABU`; for name-only filtering, display `Filter: name=ZTABLE_CONFIG`. When both are supplied, use the type/name form above. Do not include snapshots or recovered-item counts that are not returned by list.
 
@@ -131,15 +132,15 @@ An empty list is successful. Expired or purged snapshots do not hide their recor
    Command: customize delete
    Target: TABU ZTABLE_CONFIG
    Description: Remove obsolete settings
-   Applied: 2026-12-24 10:30:00 UTC
+   Applied: 2026-12-24 18:30:00 UTC+08:00
    Status: APPLIED
    Items: 2  Item IDs: 1, 2
    Recovered item IDs: none
    Backup: AVAILABLE
-   Recover until: 2027-03-24 10:30:00 UTC
+   Recover until: 2027-03-24 18:30:00 UTC+08:00
 ```
 
-Target uses `target_kind` and `target_name` when both are present, otherwise `target_summary`. Absent optional fields and empty descriptions are omitted; empty recovered-item IDs are displayed as `none`. A null recovery deadline is displayed as `Recover until: no automatic expiry`. Item IDs may be unavailable after snapshot expiry or purge. Backup availability is separate from operation status and does not guarantee that a new recovery will pass conflict, authorization or policy checks.
+Target uses `target_kind` and `target_name` when both are present, otherwise `target_summary`. Absent optional fields are omitted; empty descriptions are displayed as `Description: —`, and empty recovered-item IDs as `none`. Applied times and recovery deadlines use the same local-time formatting as list. A null recovery deadline is displayed as `Recover until: no automatic expiry`. Item IDs may be unavailable after snapshot expiry or purge. Backup availability is separate from operation status and does not guarantee that a new recovery will pass conflict, authorization or policy checks.
 
 With `--preview`, append `Snapshot:` and the complete structured preview JSON. The current renderer is `table_rows`, version 1. The CLI expands the backend's encoded `data_json` into `preview.data`; it does not sample or truncate captured items. Preview may contain sensitive data: do not send it to shared logs.
 

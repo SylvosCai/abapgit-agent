@@ -5,7 +5,16 @@ const isUuid = value => typeof value === 'string' && value.length === 36 && /^[0
 const isTransport = value => typeof value === 'string' && value.length === 10 && /^[A-Z0-9]{3}K[0-9]{6}$/.test(value);
 const escapeControls = value => value.replace(/[\x7f-\x9f\u2028\u2029]/g, character => `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`);
 const safe = value => escapeControls(JSON.stringify(String(value)).slice(1, -1));
-const utc = value => typeof value === 'string' && Number.isFinite(Date.parse(value)) ? new Date(value).toISOString().replace('T', ' ').replace(/(?:\.000)?Z$/, ' UTC') : safe(value);
+const localTime = value => {
+  if (typeof value !== 'string' || !Number.isFinite(Date.parse(value))) return safe(value);
+  const date = new Date(value);
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', {
+    year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit',
+    hourCycle: 'h23', calendar: 'gregory', numberingSystem: 'latn', timeZoneName: 'longOffset'
+  }).formatToParts(date).map(part => [part.type, part.value]));
+  const milliseconds = date.getMilliseconds() ? `.${String(date.getMilliseconds()).padStart(3, '0')}` : '';
+  return `${parts.year.padStart(4, '0')}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}:${parts.second}${milliseconds} ${parts.timeZoneName.replace('GMT', 'UTC').replace('UTC+00:00', 'UTC')}`;
+};
 // printf keeps control-bearing filters copyable without emitting terminal controls.
 const shellQuote = value => /[\x7f-\x9f\u2028\u2029]/.test(value)
   ? `"$(printf '%b' '${[...Buffer.from(value)].map(byte => `\\0${byte.toString(8).padStart(3, '0')}`).join('')}')"`
@@ -54,9 +63,9 @@ No --yes, --force, approval/review flag or raw-journal import is available.
         // Let the terminal wrap full names and descriptions rather than truncating them.
         for (const [index, item] of result.items.entries()) {
           console.log(`\n${index + 1}. ${safe(item.object_type)} ${safe(item.object_name)} — ${safe(item.command)} ${safe(item.operation)}`);
-          if (item.description) console.log(`   Description: ${safe(item.description)}`);
+          console.log(`   Description: ${item.description ? safe(item.description) : '—'}`);
           console.log(`   ID: ${item.operation_id}`);
-          console.log(`   Applied: ${utc(item.applied_at)}`);
+          console.log(`   Applied: ${localTime(item.applied_at)}`);
           console.log(`   Status: ${safe(item.status)}  Items: ${item.item_count}  Backup: ${safe(item.backup_state)}`);
         }
         const filters = [result.object_type && `--object-type ${result.object_type}`, result.object_name && `--object-name ${shellQuote(result.object_name)}`].filter(Boolean).join(' ');
@@ -67,14 +76,14 @@ No --yes, --force, approval/review flag or raw-journal import is available.
         const command = [result.command, result.operation].filter(Boolean).map(safe).join(' ');
         if (command) console.log(`   Command: ${command}`);
         console.log(`   Target: ${result.target_kind && result.target_name ? `${safe(result.target_kind)} ${safe(result.target_name)}` : safe(result.target_summary)}`);
-        if (result.description) console.log(`   Description: ${safe(result.description)}`);
-        if (result.applied_at) console.log(`   Applied: ${utc(result.applied_at)}`);
+        console.log(`   Description: ${result.description ? safe(result.description) : '—'}`);
+        if (result.applied_at) console.log(`   Applied: ${localTime(result.applied_at)}`);
         console.log(`   Status: ${safe(result.status)}`);
         console.log(`   Items: ${result.item_count}${Array.isArray(result.item_ids) ? `  Item IDs: ${result.item_ids.map(safe).join(', ') || 'none'}` : ''}`);
         if (Array.isArray(result.recovered_item_ids)) console.log(`   Recovered item IDs: ${result.recovered_item_ids.map(safe).join(', ') || 'none'}`);
         if (result.backup_state) console.log(`   Backup: ${safe(result.backup_state)}`);
         if (result.recover_until === null) console.log('   Recover until: no automatic expiry');
-        else if (result.recover_until) console.log(`   Recover until: ${utc(result.recover_until)}`);
+        else if (result.recover_until) console.log(`   Recover until: ${localTime(result.recover_until)}`);
         if (result.preview) console.log(`Snapshot:\n${escapeControls(JSON.stringify(result.preview, null, 2))}`);
       } else if (action === 'housekeeping') {
         console.log(`✅ Housekeeping${result.dry_run ? ' (dry run)' : ''}: eligible ${result.eligible}, purged ${result.purged}, skipped ${result.skipped}, failed ${result.failed}`);

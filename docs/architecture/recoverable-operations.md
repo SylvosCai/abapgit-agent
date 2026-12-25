@@ -108,6 +108,6 @@ Description remains in history; there is no separate notes parameter or response
 
 ## Contracts and verification
 
-Protocol 2 advertises `list`, `show`, `recover`, `housekeeping` and the supported domain operations. Customize accepts `record_set` / `record_delete`; recover accepts the original `operation_id`, optional stable `item_ids` and new transport/local options. Unknown legacy actions and workflow flags fail before writing.
+The backend advertises `list`, `show`, `recover`, `housekeeping` and supported domain operations. Customize records changes through `record_set` / `record_delete`. Recovery uses the original `operation_id`, optional stable `item_ids`, and transport or local-mode options. Unsupported actions and flags are rejected before writing.
 
 Verification must cover atomic target/journal rollback, immutable capture, complete keys/typed values, successful record, direct all/subset recovery, no-overwrite conflicts, duplicate recovery, changed policy/schema, corrupted payload/outcome, expiry/purge races, ownership, bounded metadata history, description validation, historical snapshot compatibility, privacy and uncertain responses. Native ABAP, mocked CLI and real local fixture checks are different evidence. Builds, lint, tests and exact-commit CI belong in the final verification reference; documentation itself is not runtime proof.

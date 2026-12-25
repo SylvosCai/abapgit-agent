@@ -51,6 +51,10 @@ function installProcesses(fault) {
       }
     } else throw new Error(`Unexpected command ${command}`);
     if (!result.success && !result.SUCCESS) { const error = new Error(result.code || 'Process failed'); error.status = 1; error.stdout = json(result); throw error; }
+    if (command === 'operation' && !args.includes('--json')) {
+      const items = args[0] === 'list' ? result.items : [result];
+      return items.map(item => `ID: ${item.operation_id}\nDescription: ${fault === `missing_human_${args[0]}_description` ? '—' : item.description}`).join('\n\n');
+    }
     return json(result);
   });
   return { files, rows, records };
@@ -64,6 +68,8 @@ describe('direct customize runner (simulated processes)', () => {
     const result = runCustomizeTests('/project', output());
     expect(result.results.filter(item => !item.passed)).toEqual([]); expect(result.success).toBe(true); expect(result.totalCount).toBe(9);
     expect([...state.rows.values()]).toEqual([{ KEY_FIELD: 'UNRELATED', VALUE_FIELD: 'keep' }]); expect(state.records.size).toBeGreaterThan(0);
+    expect([...state.records.values()].every(item => ['Direct customize integration test', 'Direct fixture change'].includes(item.description))).toBe(true);
+    expect(execFileSync.mock.calls.filter(([, args]) => args[1] === 'operation' && !args.includes('--json'))).toHaveLength(2);
     expect(execFileSync.mock.calls.some(([, args]) => args[1] === 'pull' || args[1] === 'drop' || args.includes('commit') || args.includes('--reviewed') || args.includes('--conflict-mode'))).toBe(false);
     expect(execFileSync.mock.calls.find(([, args]) => args[1] === 'view')[2].cwd).toBe('/tmp/customize-runner-unit');
     expect(JSON.parse(state.files.get('/tmp/customize-runner-unit/.abapGitAgent'))).toMatchObject({ package: '$ABGAGT_CUS_TST', folder: '/src/' });
@@ -76,6 +82,14 @@ describe('direct customize runner (simulated processes)', () => {
   test('wrong recovery identity fails but interrupted reporting still runs owned cleanup', () => {
     const state = installProcesses('wrong_restore_id'); const callbacks = output(); callbacks.printError.mockImplementationOnce(() => { throw new Error('Reporting interrupted'); });
     const result = runCustomizeTests('/project', callbacks); expect(result.success).toBe(false); expect(result.results.at(-1)).toMatchObject({ name: 'cleanup deletes only run-owned keys through direct recording', passed: true }); expect(state.rows.size).toBe(0); expect(fs.rmSync).toHaveBeenCalled();
+  });
+  test.each(['list', 'show'])('missing human %s description fails but still cleans up owned rows', action => {
+    const state = installProcesses(`missing_human_${action}_description`);
+    const result = runCustomizeTests('/project', output());
+    expect(result.success).toBe(false);
+    expect(result.results.some(item => item.output.includes(`Human ${action} lost description`))).toBe(true);
+    expect(result.results.at(-1)).toMatchObject({ name: 'cleanup deletes only run-owned keys through direct recording', passed: true });
+    expect(state.rows.size).toBe(0);
   });
   test('wrong recovery identity is rejected, not treated as a new proposal', () => {
     installProcesses('wrong_restore_id'); const result = runCustomizeTests('/project', output()); expect(result.success).toBe(false); expect(result.results.some(item => item.output.includes('Recovery returned a different operation ID'))).toBe(true);

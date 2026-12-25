@@ -1,6 +1,7 @@
 jest.mock('../../src/utils/transport-selector', () => ({ selectTransport: jest.fn(), _getTransportHookConfig: jest.fn() }));
 const selector = require('../../src/utils/transport-selector');
 const command = require('../../src/commands/operation');
+const DateTimeFormat = Intl.DateTimeFormat;
 const id = '8ce3444a-0207-4b38-985f-04c22db1f133';
 const other = '8ce3444a-0207-4b38-985f-04c22db1f134';
 const path = '/sap/bc/z_abapgit_agent/operation';
@@ -13,6 +14,7 @@ describe('direct recovery and recorded history', () => {
   let http, context, output, oldTransport;
   beforeEach(() => {
     jest.resetAllMocks(); process.exitCode = undefined; oldTransport = process.env.ABAP_TRANSPORT; delete process.env.ABAP_TRANSPORT;
+    jest.spyOn(Intl, 'DateTimeFormat').mockImplementation((locale, options) => new DateTimeFormat(locale, { ...options, timeZone: 'UTC' }));
     output = jest.spyOn(console, 'log').mockImplementation(() => {}); jest.spyOn(console, 'error').mockImplementation(() => {});
     http = { get: jest.fn().mockResolvedValue(capabilities), fetchCsrfToken: jest.fn().mockResolvedValue('token'), post: jest.fn().mockResolvedValue(applied) };
     context = { loadConfig: jest.fn().mockReturnValue({}), AbapHttp: jest.fn(() => http), getTransport: jest.fn(), getTransportSettings: jest.fn() };
@@ -66,6 +68,7 @@ describe('direct recovery and recorded history', () => {
    Status: APPLIED  Items: 2  Backup: AVAILABLE
 
 2. TABU ZOTHER — customize set
+   Description: —
    ID: ${other}
    Applied: 2026-12-21 10:15:00 UTC
    Status: RECOVERED  Items: 1  Backup: PURGED
@@ -130,7 +133,46 @@ Next page:
     expect(human()).toContain(`1. TABU ZCFG — customize delete\n   Description: Reason\n   ID: ${other}`);
     expect(human()).not.toContain('Next page:');
   });
-  test('human show labels actual metadata, UTC timestamps and stable item IDs', async () => {
+  test.each([
+    ['UTC', '2026-12-22T10:00:00Z', '2026-12-22 10:00:00 UTC'],
+    ['Asia/Shanghai', '2026-12-22T20:00:00Z', '2026-12-23 04:00:00 UTC+08:00'],
+    ['Asia/Kathmandu', '2026-12-22T10:00:00Z', '2026-12-22 15:45:00 UTC+05:45'],
+    ['America/New_York', '2026-12-22T02:00:00Z', '2026-12-21 21:00:00 UTC-05:00'],
+    ['America/New_York', '2026-07-22T10:00:00Z', '2026-07-22 06:00:00 UTC-04:00'],
+    ['Asia/Shanghai', '2026-12-22T10:00:00.123Z', '2026-12-22 18:00:00.123 UTC+08:00']
+  ])('human timestamps use the process timezone %s at %s without changing JSON', (timezone, applied_at, expected) => {
+    const item = { ...historyItem, description: '', applied_at, recover_until: applied_at };
+    const source = { ...applied, description: '', applied_at, recover_until: applied_at };
+    const text = require('child_process').execFileSync(process.execPath, ['-e', `
+      const command = require('./src/commands/operation');
+      const item = ${JSON.stringify(item)}, source = ${JSON.stringify(source)};
+      const output = [];
+      console.log = text => output.push(text);
+      const http = { get: async () => (${JSON.stringify(capabilities)}), fetchCsrfToken: async () => 'token',
+        post: async (_, payload) => payload.action === 'list'
+          ? { success: true, object_type: 'TABU', object_name: '', items: [item], next_before: null } : source };
+      const context = { loadConfig: () => ({}), AbapHttp: function () { return http; } };
+      (async () => {
+        const results = [];
+        for (const args of [['list', '--object-type', 'TABU'], ['show', '--id', source.operation_id],
+          ['list', '--object-type', 'TABU', '--json'], ['show', '--id', source.operation_id, '--json']]) {
+          output.length = 0;
+          await command.execute(args, context);
+          results.push(output.join('\\n'));
+        }
+        process.stdout.write(JSON.stringify(results));
+      })().catch(error => { console.error(error); process.exitCode = 1; });
+    `], { cwd: require('path').resolve(__dirname, '../..'), env: { ...process.env, TZ: timezone }, encoding: 'utf8' });
+    const [list, show, listJson, showJson] = JSON.parse(text);
+    expect(list).toContain(`Applied: ${expected}`);
+    expect(show).toContain(`Applied: ${expected}`);
+    expect(show).toContain(`Recover until: ${expected}`);
+    expect(list).toContain('Description: —');
+    expect(show).toContain('Description: —');
+    expect(JSON.parse(listJson).items).toEqual([item]);
+    expect(JSON.parse(showJson)).toEqual(source);
+  });
+  test('human show labels actual metadata, local timestamps and stable item IDs', async () => {
     http.post.mockResolvedValue({ ...applied, target_kind: 'TABU', target_name: 'ZCFG', description: 'Remove obsolete settings', applied_at: '2026-12-22T12:00:00+02:00', recover_until: '2027-03-22T10:00:00Z' });
     await command.execute(['show', '--id', id], context);
     expect(human()).toBe(`📋 Recorded operation
@@ -148,8 +190,8 @@ Next page:
   test('human show omits missing optional fields and uses the target summary', async () => {
     http.post.mockResolvedValue({ success: true, operation_id: id, target_summary: 'ZCFG: 2 exact rows', status: 'APPLIED', item_count: 2, description: '', applied_at: null, recover_until: null });
     await command.execute(['show', '--id', id], context);
-    expect(human()).toBe(`📋 Recorded operation\n   ID: ${id}\n   Target: ZCFG: 2 exact rows\n   Status: APPLIED\n   Items: 2\n   Recover until: no automatic expiry`);
-    expect(human()).not.toMatch(/undefined|Description:|Applied:|Command:|Item IDs:|Backup:/);
+    expect(human()).toBe(`📋 Recorded operation\n   ID: ${id}\n   Target: ZCFG: 2 exact rows\n   Description: —\n   Status: APPLIED\n   Items: 2\n   Recover until: no automatic expiry`);
+    expect(human()).not.toMatch(/undefined|Applied:|Command:|Item IDs:|Backup:/);
   });
   test('human show preserves unavailable item IDs, recovered IDs and backup status independently', async () => {
     const { item_ids, ...metadata } = recovered;

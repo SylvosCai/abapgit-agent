@@ -5,9 +5,9 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const TEST_TABLE = 'ZABGAGT_CUS_TST';
-function runAgent(agentBin, cwd, command, args) {
+function runAgent(agentBin, cwd, command, args, json = true) {
   let output, exitCode = 0;
-  try { output = execFileSync(process.execPath, [agentBin, command, ...args, '--json'], { cwd, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], timeout: 120000 }); }
+  try { output = execFileSync(process.execPath, [agentBin, command, ...args, ...(json ? ['--json'] : [])], { cwd, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], timeout: 120000 }); }
   catch (error) { output = (error.stdout || '') + (error.stderr || ''); exitCode = error.status || 1; }
   let data;
   try { data = JSON.parse(output); } catch { /* Callers reject malformed output. */ }
@@ -61,7 +61,7 @@ function runCustomizeTests(repoRoot, { printSubHeader, printInfo, printSuccess, 
       check(new Set(itemKeys).size === items.length && itemKeys.every(key => keys.includes(key)), 'Snapshot has duplicate or foreign keys');
       return view;
     };
-    const record = (args, count = 1) => { const data = requireResult(customize(args), 'APPLIED'); check(data.operation_id && data.item_count === count, 'Wrong recorded identity/count'); snapshot(data); return data; };
+    const record = (args, count = 1) => { const data = requireResult(customize(args.includes('--description') ? args : [...args, '--description', 'Direct customize integration test']), 'APPLIED'); check(data.operation_id && data.item_count === count, 'Wrong recorded identity/count'); snapshot(data); return data; };
     const recover = (source, items = []) => {
       const data = requireResult(operation('recover', source.operation_id, ['--no-transport', ...(items.length ? ['--items', ...items] : [])]));
       check(data.operation_id === source.operation_id, 'Recovery returned a different operation ID');
@@ -91,6 +91,11 @@ function runCustomizeTests(repoRoot, { printSubHeader, printInfo, printSuccess, 
       const summary = requireResult(operation('show', source.operation_id));
       check(summary.description === 'Direct fixture change', 'Summary lost description');
       check(snapshot(source).description === 'Direct fixture change', 'Explicit preview lost description');
+      for (const args of [['list', '--object-type', 'TABU', '--object-name', TEST_TABLE], ['show', '--id', source.operation_id]]) {
+        const result = runAgent(agentBin, workspace, 'operation', args, false);
+        const block = result.output.split('\n\n').find(text => text.includes(source.operation_id));
+        check(result.exitCode === 0 && block?.includes('Description: Direct fixture change'), `Human ${args[0]} lost description for the recorded ID`);
+      }
     });
     test('one batch deletion supports direct subset recovery on the same ID', () => {
       record(['--set', `KEY_FIELD=${keys[1]}`, 'VALUE_FIELD=second']);
