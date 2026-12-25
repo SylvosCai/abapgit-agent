@@ -2,6 +2,28 @@
 title: Release Notes
 ---
 
+## v1.26.0
+
+### New Features
+
+- Record, inspect, and recover customize operations.
+- Display operation descriptions and labelled, local-time timestamps.
+- Configure recovery retention and project-level review acknowledgements.
+
+### Bug Fixes
+
+- Checkpoint only successfully imported objects after partial pulls.
+- Stop pulls before import when conflict-source reads fail.
+
+### Documentation
+
+- Document operation commands, prerequisites, privacy, and recovery limits.
+
+---
+
+---
+
+
 ## v1.25.1
 
 ### Bug Fixes
