@@ -4,7 +4,8 @@ jest.mock('fs', () => ({
   readFileSync: jest.fn(),
   writeFileSync: jest.fn(),
   copyFileSync: jest.fn(),
-  rmSync: jest.fn()
+  rmSync: jest.fn(),
+  mkdtempSync: jest.fn(() => '/mock-sync-clone')
 }));
 jest.mock('../integration/test-repos', () => ({
   getTestRepoUrl: jest.fn(() => 'https://example.com/pull-test.git')
@@ -13,7 +14,11 @@ jest.mock('../integration/git-helpers', () => ({ gitExec: jest.fn() }));
 
 const { execSync } = require('child_process');
 const fs = require('fs');
-const { runSyncXmlTests } = require('../integration/sync-xml-runner');
+const { runSyncXmlTests, _cleanupBranch } = require('../integration/sync-xml-runner');
+const { gitExec } = require('../integration/git-helpers');
+const START = 'a'.repeat(40);
+const OTHER = 'c'.repeat(40);
+const ref = 'refs/heads/feature/sync-xml-test';
 
 const printers = {
   printSubHeader: jest.fn(), printInfo: jest.fn(),
@@ -25,8 +30,37 @@ beforeEach(() => {
   jest.clearAllMocks();
   fs.existsSync.mockReturnValue(true);
   fs.readFileSync.mockReturnValue('    <EXPOSURE>2</EXPOSURE>');
+  gitExec.mockImplementation(command => command.includes('ls-remote') ? `${START}\t${ref}\n` : '');
   execSync.mockImplementation(command => command.startsWith('node ')
-    ? 'Pull completed' : '');
+    ? 'Pull completed' : command.includes('rev-parse HEAD') ? START : '');
+});
+
+test('unexpected test errors still run verified branch cleanup', () => {
+  execSync.mockImplementation(command => {
+    if (command === 'git status --porcelain') throw new Error('unexpected test failure');
+    return command.startsWith('node ') ? 'Pull completed' : command.includes('rev-parse HEAD') ? START : '';
+  });
+  const result = runSyncXmlTests('/mock-repo', printers);
+  expect(result.success).toBe(false);
+  expect(result.results).toContainEqual({ name: 'sync-xml runner execution', passed: false });
+  expect(result.results).toContainEqual({ name: 'sync-xml restores starting fixture SHA', passed: true });
+  expect(fs.rmSync).toHaveBeenCalledWith('/mock-sync-clone', { recursive: true, force: true });
+});
+
+test('cleanup refusal is retained as a failed test result', () => {
+  let racing = false;
+  gitExec.mockImplementation(command => command.includes('ls-remote') ? `${racing ? OTHER : START}\t${ref}\n` : '');
+  execSync.mockImplementation(command => {
+    if (command === 'git status --porcelain') {
+      racing = true;
+      throw new Error('unexpected test failure');
+    }
+    return command.startsWith('node ') ? 'Pull completed' : command.includes('rev-parse HEAD') ? START : '';
+  });
+  const result = runSyncXmlTests('/mock-repo', printers);
+  expect(result.success).toBe(false);
+  expect(result.results).toContainEqual({ name: 'sync-xml restores starting fixture SHA', passed: false });
+  expect(printers.printError).toHaveBeenCalledWith(expect.stringContaining('another writer'));
 });
 
 test('writes nonzero DDIC bounds for every nonempty DTEL label', () => {
@@ -55,7 +89,7 @@ test('prints the complete failing pull response, including trailing diagnostics'
     if (command.startsWith('node ')) {
       throw Object.assign(new Error('pull failed'), { status: 1, stdout, stderr });
     }
-    return '';
+    return command.includes('rev-parse HEAD') ? START : '';
   });
   const errorOutput = jest.spyOn(console, 'error').mockImplementation(() => {});
   try {

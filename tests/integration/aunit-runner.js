@@ -1,12 +1,9 @@
-/**
- * AUnit Test Runner
- * Discovers and runs ABAP unit test classes from the abapgit-agent abap/ directory
- */
+/** Discovers and runs ABAP unit classes, retaining real structured method results. */
 const path = require('path');
 const fs = require('fs');
-const { execSync } = require('child_process');
+const { execFileSync } = require('child_process');
+const { diagnostic } = require('../helpers/ci-test-report');
 
-// Auto-discover all ABAP test class files from the project's abap/ directory
 function discoverTestClasses(repoRoot) {
   const abapDir = path.join(repoRoot, 'abap');
   if (!fs.existsSync(abapDir)) return [];
@@ -16,56 +13,42 @@ function discoverTestClasses(repoRoot) {
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/**
- * Run AUnit tests for ABAP test classes
- */
-function runAUnitTests(repoRoot, { printSubHeader, printSuccess, printError, printWarning }) {
+function runAUnitTests(repoRoot, { printSubHeader, printSuccess, printError }) {
   printSubHeader('Running AUnit Tests');
-
-  const startTime = Date.now();
-  const results = [];
+  const startTime = Date.now(), results = [], classes = [], errors = [];
   const testClasses = discoverTestClasses(repoRoot);
-
-  if (testClasses.length === 0) {
-    printWarning(`No test classes found in abap/ — skipping AUnit tests`);
-    return { success: true, results, duration: '0.0', passedCount: 0, totalCount: 0 };
-  }
-
+  if (!testClasses.length) errors.push('No expected ABAP test classes discovered in abap/');
   for (const { name, filePath } of testClasses) {
+    const className = name.toUpperCase();
+    let output, commandFailed = false;
     try {
-      const output = execSync(
-        `node bin/abapgit-agent unit --files ${filePath}`,
-        { cwd: repoRoot, encoding: 'utf8' }
-      );
-
-      const passed = output.includes('All tests passed') || output.includes('passed');
-      const className = name.toUpperCase();
-
-      if (passed) {
-        printSuccess(`${className}: All tests passed`);
-        results.push({ className, passed: true, error: null });
-      } else {
-        printError(`${className}: Tests failed`);
-        results.push({ className, passed: false, error: 'Tests failed' });
-      }
+      output = execFileSync(process.execPath, [path.join(repoRoot, 'bin/abapgit-agent'), 'unit', '--files', filePath, '--json'],
+        { cwd: repoRoot, encoding: 'utf8', timeout: 180000, stdio: ['pipe', 'pipe', 'pipe'] });
+    } catch (error) { output = String(error.stdout || ''); commandFailed = true; }
+    try {
+      const data = JSON.parse(output);
+      if (!Array.isArray(data) || data.length !== 1 || data[0].className !== className) throw new Error('Missing/mismatched structured class identity');
+      const entry = data[0];
+      if (!Array.isArray(entry.methods) || !entry.methods.length) throw new Error('Zero methods for expected active class; verify its test include XML with abapgit-agent ref');
+      if (entry.methods.some(method => !method.name || typeof method.passed !== 'boolean' || (method.executionTime != null && (!Number.isFinite(method.executionTime) || method.executionTime < 0)))) throw new Error('Malformed structured method result');
+      const methods = entry.methods.map(method => ({
+        name: method.name, testClassName: method.testClassName, passed: method.passed,
+        executionTime: method.executionTime, title: diagnostic(method.title), details: method.details?.map(diagnostic)
+      }));
+      classes.push({ className, methods });
+      results.push(...methods.map(method => ({ ...method, className: `${className}${method.testClassName ? '.' + method.testClassName : ''}`, error: [method.title, ...(method.details || [])].filter(Boolean).join('\n') })));
+      if (commandFailed && methods.every(method => method.passed)) throw new Error('Unit command failed despite passed method results');
+      if (methods.every(method => method.passed)) printSuccess(`${className}: ${methods.length} methods passed`);
+      else printError(`${className}: failed methods retained`);
     } catch (error) {
-      const className = name.toUpperCase();
-      printError(`${className}: ${error.message}`);
-      results.push({ className, passed: false, error: error.message });
+      const message = `${className}: ${diagnostic(error.message)}`;
+      errors.push(message); printError(message);
     }
   }
-
   const duration = ((Date.now() - startTime) / 1000).toFixed(1);
-  const passedCount = results.filter(r => r.passed).length;
-  const totalCount = results.length;
-
-  if (passedCount === totalCount) {
-    printSuccess(`AUnit tests: ${passedCount}/${totalCount} classes passed (${duration}s)`);
-    return { success: true, results, duration, passedCount, totalCount };
-  } else {
-    printError(`AUnit tests: ${passedCount}/${totalCount} classes passed (${duration}s)`);
-    return { success: false, results, duration, passedCount, totalCount };
-  }
+  const passedCount = results.filter(r => r.passed).length, totalCount = results.length;
+  const success = !errors.length && passedCount === totalCount;
+  (success ? printSuccess : printError)(`AUnit tests: ${passedCount}/${totalCount} methods; ${classes.length}/${testClasses.length} classes (${duration}s)`);
+  return { success, results, classes, errors, duration, passedCount, totalCount, classCount: classes.length, expectedClassCount: testClasses.length };
 }
-
 module.exports = { runAUnitTests, discoverTestClasses };

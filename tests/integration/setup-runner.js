@@ -7,7 +7,7 @@
  *
  * What this sets up:
  *
- *   pull / full-pull / conflict / sync-xml / xml-only tests
+ *   pull / full-pull / sync-xml / xml-only tests
  *     → clone abgagt-pull-test, register in ABAP, activate ZIF_SIMPLE_TEST
  *
  *   drop tests
@@ -40,16 +40,22 @@
 
 'use strict';
 
-const { execSync } = require('child_process');
+const { execSync, execFileSync } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
 
 const { getTestRepoUrl } = require('./test-repos');
+const { REFS, OBJECTS, EDITOR, PACKAGE } = require('./conflict-runner');
+const { diagnostic } = require('../helpers/ci-test-report');
 
 // ─── Repo definitions ──────────────────────────────────────────────────────
 
 const REPOS = [
+  {
+    key: 'conflict', cloneDir: path.join(os.tmpdir(), 'abgagt-conflict-test'),
+    package: PACKAGE, folder: '/src/', verifyOnly: true
+  },
   {
     key:     'pull',
     cloneDir: path.join(os.tmpdir(), 'abgagt-pull-test'),
@@ -295,6 +301,23 @@ function activateObjects(agentBin, cloneDir, filesArg, printInfo, printError) {
   return true;
 }
 
+/** Conflict installation is maintainer-owned; setup verifies Git inputs only. */
+function verifyConflictBundle(repoUrl, cloneDir, printError) {
+  try {
+    const git = args => execFileSync('git', args, { cwd: cloneDir, encoding: 'utf8', stdio: 'pipe', timeout: 60000 });
+    if (git(['remote', 'get-url', 'origin']).trim() !== repoUrl) throw new Error('Conflict clone origin differs from testRepos.conflict; use a fresh dedicated clone');
+    git(['fetch', '--prune', 'origin']);
+    const files = [...OBJECTS.flatMap(object => object.type === 'TABL' ? [object.file] : [object.file, object.file.replace(/\.abap$/, '.xml')]),
+      `src/${EDITOR.toLowerCase()}.clas.abap`, `src/${EDITOR.toLowerCase()}.clas.xml`];
+    for (const branch of ['main', ...Object.values(REFS)]) {
+      const ref = `refs/remotes/origin/${branch}`;
+      git(['rev-parse', '--verify', ref]);
+      for (const file of files) git(['cat-file', '-e', `${ref}:${file}`]);
+    }
+    return true;
+  } catch (error) { printError(`Conflict fixture verification failed: ${diagnostic(error.message)}`); return false; }
+}
+
 // ─── Main setup function ───────────────────────────────────────────────────
 
 /**
@@ -304,11 +327,17 @@ function activateObjects(agentBin, cloneDir, filesArg, printInfo, printError) {
  * @param {Object} helpers  - { printSubHeader, printInfo, printSuccess, printError, printWarning, colorize }
  * @returns {{ success: boolean, skippedCount: number, setupCount: number, failedCount: number }}
  */
-function runSetup(repoRoot, { printSubHeader, printInfo, printSuccess, printError, printWarning, colorize }) {
+function runSetup(repoRoot, { printSubHeader, printInfo, printSuccess, printError, printWarning, colorize }, { includeConflict = true } = {}) {
   printSubHeader('Setup: Preparing Integration Test Prerequisites');
 
   const agentBin = path.join(repoRoot, 'bin', 'abapgit-agent');
   const startTime = Date.now();
+  const conflictUrl = includeConflict ? getTestRepoUrl('conflict') : null;
+  if (includeConflict && (typeof conflictUrl !== 'string' || !conflictUrl.trim())) {
+    const error = 'Configure testRepos.conflict in .abapGitAgent (Jenkins managed job configuration in CI)';
+    printError(error);
+    return { success: false, skippedCount: 0, setupCount: 0, failedCount: 1, error };
+  }
 
   // ─── Check ABAP connectivity ──────────────────────────────────────────────
   printInfo(colorize('cyan', '  Checking ABAP connectivity...'));
@@ -340,7 +369,7 @@ function runSetup(repoRoot, { printSubHeader, printInfo, printSuccess, printErro
   let skippedCount = 0;
   let failedCount  = 0;
 
-  for (const repo of REPOS) {
+  for (const repo of REPOS.filter(repo => repo.key !== 'conflict' || includeConflict)) {
     const repoUrl = getTestRepoUrl(repo.key);
     printInfo(colorize('cyan', `  [${repo.key}] ${repoUrl}`));
 
@@ -349,6 +378,15 @@ function runSetup(repoRoot, { printSubHeader, printInfo, printSuccess, printErro
     if (!cloned) {
       printError(`  [${repo.key}] FAILED — cannot clone repo`);
       failedCount++;
+      printInfo('');
+      continue;
+    }
+
+    if (repo.verifyOnly) {
+      if (verifyConflictBundle(repoUrl, repo.cloneDir, printError)) {
+        printInfo(`    conflict refs/bundle verified; SAP installation in ${PACKAGE} is separate and runner-verified`);
+        setupCount++;
+      } else failedCount++;
       printInfo('');
       continue;
     }
@@ -441,4 +479,4 @@ function runSetup(repoRoot, { printSubHeader, printInfo, printSuccess, printErro
   }
 }
 
-module.exports = { runSetup };
+module.exports = { verifyConflictBundle, runSetup };

@@ -10,8 +10,16 @@
   "gitPassword": "github-token",
   "referenceFolder": "~/abap-reference",
 
+  "testRepoSync": {
+    "publicIdentity": {
+      "name": "Your Name",
+      "email": "your-commit-email@example.com"
+    }
+  },
+
   "testRepos": {
     "pull":      "https://github.com/your-org/abgagt-pull-test.git",
+    "conflict":  "https://github.com/your-org/abgagt-conflict-test.git",
     "drop":      "https://github.com/your-org/abgagt-drop-test.git",
     "customize": "https://github.com/your-org/abgagt-customize-test.git",
     "lifecycle": "https://github.com/your-org/abgagt-lifecycle-test.git"

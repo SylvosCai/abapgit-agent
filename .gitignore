@@ -16,3 +16,5 @@ _site/
 .sass-cache/
 Gemfile.lock
 .release-notes-draft.md
+
+/reports/ci-tests/

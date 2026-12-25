@@ -4,12 +4,16 @@ jest.mock('../integration/setup-runner', () => ({ runSetup: jest.fn() }));
 const { runSo10Tests } = require('../integration/so10-runner');
 const { runSetup } = require('../integration/setup-runner');
 const { main, runCommandTests, SUITES } = require('../run-all');
+const fs = require('fs');
 let argv;
 let ci;
 
 beforeEach(() => {
   argv = process.argv;
   ci = process.env.CI;
+  jest.spyOn(fs, 'rmSync').mockImplementation(() => {});
+  jest.spyOn(fs, 'mkdirSync').mockImplementation(() => {});
+  jest.spyOn(fs, 'writeFileSync').mockImplementation(() => {});
   jest.spyOn(console, 'log').mockImplementation(() => {});
   jest.spyOn(console, 'error').mockImplementation(() => {});
   jest.spyOn(process, 'exit').mockImplementation(() => {});
@@ -52,7 +56,7 @@ test('dedicated SO10 flag runs alone with its own summary and npm alias', async 
   await main();
   expect(runSo10Tests).toHaveBeenCalledTimes(1);
   expect(runSetup).not.toHaveBeenCalled();
-  expect(console.log.mock.calls.flat().join('')).toContain('SO10 Tests: 1/1 PASSED');
+  expect(console.log.mock.calls.flat().join('')).toMatch(/SO10 Tests\s+✅ PASSED\s+1\s+0\s+0\s+0\s+0\.0s/);
 });
 
 test('default CI runs the dedicated SO10 suite exactly once', async () => {
@@ -67,7 +71,7 @@ test('default CI runs the dedicated SO10 suite exactly once', async () => {
   jest.spyOn(global, 'setTimeout').mockImplementation(callback => { callback(); return 0; });
   await main();
   expect(runSo10Tests).toHaveBeenCalledTimes(1);
-  expect(console.log.mock.calls.flat().join('')).toContain('SO10 Tests: 1/1 PASSED');
+  expect(console.log.mock.calls.flat().join('')).toMatch(/SO10 Tests\s+✅ PASSED\s+1\s+0\s+0\s+0\s+0\.0s/);
   expect(process.exit).not.toHaveBeenCalled();
 });
 

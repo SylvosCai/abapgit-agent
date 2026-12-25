@@ -36,7 +36,9 @@
  *   Step 9:    pull --files DTEL_XML --sync-xml → XML rewritten, commit amended, re-pulled
  *   Step 10:   pull --files DTEL_XML → no warning (already in sync)
  *
- *   Restore:   restoreDtel()
+ *   Cleanup:   finally restores the exact starting branch SHA with an explicit
+ *              expected-tip lease. Unknown writers stop cleanup; no old history
+ *              is truncated and main/tags are never changed.
  */
 
 const { execSync } = require('child_process');
@@ -61,7 +63,10 @@ const DTEL_XML_FILE  = 'src/zabgagt_xo_dtel.dtel.xml';
  * @param {string[]} extraArgs additional flags (e.g. ['--sync-xml'])
  * @returns {{ output: string, exitCode: number }}
  */
-function runPull(agentBin, cloneDir, withFiles, extraArgs = []) {
+function executePull(agentBin, cloneDir, withFiles, extraArgs, state) {
+  assertOwnedRemote(state);
+  const before = extraArgs.includes('--sync-xml')
+    ? execSync('git rev-parse HEAD', { cwd: cloneDir, encoding: 'utf8' }).trim() : null;
   const filesArgs = withFiles ? ['--files', TEST_FILE] : [];
   const cmd = [
     'node', agentBin,
@@ -79,6 +84,15 @@ function runPull(agentBin, cloneDir, withFiles, extraArgs = []) {
     const output = (err.stdout || '') + (err.stderr || '');
     console.error(output.trim());
     return { output, exitCode: err.status || 1 };
+  } finally {
+    if (before) {
+      const after = execSync('git rev-parse HEAD', { cwd: cloneDir, encoding: 'utf8' }).trim();
+      if (after !== before) {
+        const parent = sha => execSync(`git rev-parse ${sha}^`, { cwd: cloneDir, encoding: 'utf8' }).trim();
+        if (parent(after) !== parent(before)) throw new Error('Unexpected commit ancestry during sync-XML');
+        state.pending = after;
+      }
+    }
   }
 }
 
@@ -86,9 +100,9 @@ function runPull(agentBin, cloneDir, withFiles, extraArgs = []) {
  * Restore the clone and remote branch to the hand-crafted XML state.
  * Re-injects CATEGORY into the local XML and bumps a timestamp comment in
  * the ABAP source so the restore commit is never empty relative to its parent.
- * Commits and force-pushes. Idempotent regardless of what's on the remote.
+ * Creates a temporary commit and pushes only over this run's known remote tip.
  */
-function restoreBranch(cloneDir, printInfo, printError) {
+function prepareBranch(cloneDir, printInfo, printError, state) {
   printInfo(` Restoring remote branch to hand-crafted XML...`);
   try {
     // 1. Re-inject CATEGORY field into XML (if not already present)
@@ -118,8 +132,8 @@ function restoreBranch(cloneDir, printInfo, printError) {
     execSync('git commit -m "test: restore hand-crafted XML with CATEGORY for sync-xml test"',
              { cwd: cloneDir, encoding: 'utf8' });
 
-    // 4. Force-push so the remote matches
-    gitExec(`git push --force-with-lease origin ${TEST_BRANCH}`, { cwd: cloneDir });
+    // Only replace the remote tip previously observed as this run's own.
+    pushRunCommit(state);
     return true;
   } catch (e) {
     printError(`  ✗ restoreBranch failed: ${e.message.split('\n')[0]}`);
@@ -133,7 +147,7 @@ function restoreBranch(cloneDir, printInfo, printError) {
  * object (forcing local_xml_files to be returned) and the commit is
  * never empty relative to its parent.
  */
-function restoreDtel(cloneDir, printInfo, printError) {
+function prepareDtel(cloneDir, printInfo, printError, state) {
   printInfo(` Restoring DTEL XML to hand-crafted state (with PARAMID)...`);
   try {
     const xmlPath = path.join(cloneDir, DTEL_XML_FILE);
@@ -175,7 +189,7 @@ function restoreDtel(cloneDir, printInfo, printError) {
     gitExec(`git add ${DTEL_XML_FILE}`, { cwd: cloneDir });
     execSync('git commit -m "test: restore hand-crafted DTEL XML with PARAMID for sync-xml test"',
              { cwd: cloneDir, encoding: 'utf8' });
-    gitExec(`git push --force-with-lease origin ${TEST_BRANCH}`, { cwd: cloneDir });
+    pushRunCommit(state);
     return true;
   } catch (e) {
     printError(`  ✗ restoreDtel failed: ${e.message.split('\n')[0]}`);
@@ -188,13 +202,16 @@ function restoreDtel(cloneDir, printInfo, printError) {
  * @param {string} repoRoot - abapgit-agent repository root
  * @param {Object} printFunctions
  */
-function runSyncXmlTests(repoRoot, { printSubHeader, printInfo, printSuccess, printError, colorize }) {
+function runSyncXmlCases(repoRoot, { printSubHeader, printInfo, printSuccess, printError, colorize }, state) {
   printSubHeader('Running --sync-xml Integration Tests');
 
   const startTime = Date.now();
-  const results   = [];
+  const results   = state.results = [];
   const agentBin  = path.join(repoRoot, 'bin', 'abapgit-agent');
-  const cloneDir  = path.join(os.tmpdir(), 'abgagt-sync-xml-test');
+  const cloneDir  = state.cloneDir = fs.mkdtempSync(path.join(os.tmpdir(), 'abgagt-sync-xml-test-'));
+  const runPull = (bin, dir, files, args = []) => executePull(bin, dir, files, args, state);
+  const restoreBranch = (dir, info, error) => prepareBranch(dir, info, error, state);
+  const restoreDtel = (dir, info, error) => prepareDtel(dir, info, error, state);
 
   printInfo(`Test repo:   ${TEST_REPO_URL}`);
   printInfo(`Branch:      ${TEST_BRANCH}`);
@@ -233,8 +250,11 @@ function runSyncXmlTests(repoRoot, { printSubHeader, printInfo, printSuccess, pr
       printInfo('Cloned fresh copy');
     }
     fs.copyFileSync(credentialsSource, path.join(cloneDir, '.abapGitAgent'));
-    // Ensure the hand-crafted XML is present before the first test step
-    restoreBranch(cloneDir, printInfo, printError);
+    // Capture the baseline before creating any temporary test commits.
+    state.start = state.expected = execSync('git rev-parse HEAD', { cwd: cloneDir, encoding: 'utf8' }).trim();
+    if (!/^[0-9a-f]{40}$/.test(state.start)) throw new Error('Invalid starting fixture SHA');
+    assertOwnedRemote(state);
+    if (!restoreBranch(cloneDir, printInfo, printError)) throw new Error('Initial fixture restore failed');
   } catch (e) {
     printError(`✗ Failed to prepare test clone: ${e.message}`);
     const errMsg = `setup failed: ${e.message.split('\n')[0]}`;
@@ -597,9 +617,6 @@ function runSyncXmlTests(repoRoot, { printSubHeader, printInfo, printSuccess, pr
   printInfo('');
   } // end if (restoredForPartC)
 
-  // Final restore of DTEL
-  restoreDtel(cloneDir, printInfo, printError);
-
   const duration    = ((Date.now() - startTime) / 1000).toFixed(1);
   const passedCount = results.filter(r => r.passed).length;
   const totalCount  = results.length;
@@ -608,4 +625,76 @@ function runSyncXmlTests(repoRoot, { printSubHeader, printInfo, printSuccess, pr
   return { success, results, duration, passedCount, totalCount };
 }
 
-module.exports = { runSyncXmlTests };
+function remoteTip(state) {
+  const output = gitExec(`git ls-remote --exit-code origin refs/heads/${TEST_BRANCH}`,
+    { cwd: state.cloneDir, timeout: 120000 }).trim();
+  const match = output.match(new RegExp(`^([0-9a-f]{40})\\s+refs/heads/${TEST_BRANCH}$`));
+  if (!match) throw new Error('Cannot read the exact fixture branch tip');
+  return match[1];
+}
+
+function assertOwnedRemote(state) {
+  const tip = remoteTip(state);
+  if (tip !== state.expected && tip !== state.pending) {
+    throw new Error(`Fixture branch changed by another writer: ${tip}`);
+  }
+  state.expected = tip;
+  state.pending = null;
+}
+
+function pushRunCommit(state) {
+  assertOwnedRemote(state);
+  state.pending = execSync('git rev-parse HEAD', { cwd: state.cloneDir, encoding: 'utf8' }).trim();
+  if (!/^[0-9a-f]{40}$/.test(state.pending)) throw new Error('Invalid temporary fixture SHA');
+  gitExec(`git push --force-with-lease=refs/heads/${TEST_BRANCH}:${state.expected} origin ${state.pending}:refs/heads/${TEST_BRANCH}`,
+    { cwd: state.cloneDir, timeout: 120000 });
+  state.expected = state.pending;
+  state.pending = null;
+}
+
+function cleanupBranch(state) {
+  assertOwnedRemote(state);
+  if (state.expected !== state.start) {
+    gitExec(`git push --force-with-lease=refs/heads/${TEST_BRANCH}:${state.expected} origin ${state.start}:refs/heads/${TEST_BRANCH}`,
+      { cwd: state.cloneDir, timeout: 120000 });
+  }
+  if (remoteTip(state) !== state.start) throw new Error('Fixture cleanup SHA verification failed');
+}
+
+function runSyncXmlTests(repoRoot, printers) {
+  const started = Date.now();
+  const state = {};
+  let result;
+  try {
+    result = runSyncXmlCases(repoRoot, printers, state);
+  } catch (e) {
+    printers.printError(`Sync-XML runner failed: ${e.message.split('\n')[0]}`);
+    (state.results ||= []).push({ name: 'sync-xml runner execution', passed: false });
+  } finally {
+    if (state.start) {
+      let passed = false;
+      try {
+        cleanupBranch(state);
+        passed = true;
+        printers.printSuccess(`Restored fixture branch to starting SHA ${state.start}`);
+      } catch (e) {
+        printers.printError(`Fixture cleanup failed (starting SHA ${state.start}): ${e.message.split('\n')[0]}`);
+      }
+      state.results.push({ name: 'sync-xml restores starting fixture SHA', passed });
+    }
+    if (state.cloneDir) {
+      try { fs.rmSync(state.cloneDir, { recursive: true, force: true }); }
+      catch (e) {
+        printers.printError(`Temporary clone cleanup failed: ${e.message.split('\n')[0]}`);
+        (state.results ||= []).push({ name: 'sync-xml removes temporary clone', passed: false });
+      }
+    }
+  }
+  const results = state.results || [];
+  const passedCount = results.filter(r => r.passed).length;
+  return { ...result, results, passedCount, totalCount: results.length,
+    duration: ((Date.now() - started) / 1000).toFixed(1),
+    success: results.length > 0 && passedCount === results.length };
+}
+
+module.exports = { runSyncXmlTests, _cleanupBranch: cleanupBranch, _pushRunCommit: pushRunCommit };

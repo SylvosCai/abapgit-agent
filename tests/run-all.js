@@ -31,6 +31,8 @@ const fs = require('fs');
 const readline = require('readline');
 
 const repoRoot = path.join(__dirname, '..');
+const os = require('os');
+const { REPORT_DIR, diagnostic, jestResult, buildSummary, writeReports, printReport } = require('./helpers/ci-test-report');
 
 // Import test runners from integration folder
 const { runAUnitTests } = require('./integration/aunit-runner');
@@ -102,20 +104,19 @@ function runJestTests() {
 
   const startTime = Date.now();
 
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'abgagt-jest-report-'));
+  const outputFile = path.join(workspace, 'jest.json');
+  let commandFailed = false;
   try {
-    execSync('npm test', {
-      cwd: repoRoot,
-      stdio: 'inherit'
-    });
-
-    const duration = ((Date.now() - startTime) / 1000).toFixed(1);
-    printSuccess(`Jest tests passed (${duration}s)`);
-    return { success: true, duration, error: null };
+    try {
+      execSync(`npm test -- --json --outputFile="${outputFile}"`, { cwd: repoRoot, stdio: 'inherit' });
+    } catch { commandFailed = true; }
+    const retained = jestResult(JSON.parse(fs.readFileSync(outputFile, 'utf8')));
+    const success = !commandFailed && retained.counts.failed === 0 && retained.fileCounts.failed === 0;
+    return { ...retained, success, duration: (Date.now() - startTime) / 1000 };
   } catch (error) {
-    const duration = ((Date.now() - startTime) / 1000).toFixed(1);
-    printError(`Jest tests failed (${duration}s)`);
-    return { success: false, duration, error: error.message };
-  }
+    return { success: false, errors: [`Jest reporting: ${diagnostic(error.message)}`], duration: (Date.now() - startTime) / 1000 };
+  } finally { fs.rmSync(workspace, { recursive: true, force: true }); }
 }
 
 /**
@@ -487,7 +488,7 @@ function runCommandTests(demoMode = false, commandFilter = null) {
 
   if (commandFilter && filteredCases.length === 0) {
     printWarning(`No tests found for command: ${commandFilter}`);
-    return { success: true, results: [], duration: '0.0', passedCount: 0, totalCount: 0 };
+    return { success: true, skipped: true, error: `No tests found for command: ${commandFilter}`, results: [], duration: '0.0', passedCount: 0, totalCount: 0 };
   }
 
   if (commandFilter) {
@@ -611,71 +612,33 @@ function runCommandTests(demoMode = false, commandFilter = null) {
     }
   }
 
-  const duration = ((Date.now() - startTime) / 1000).toFixed(1);
-  let passedCount = results.filter(r => r.passed).length;
-  let totalCount = results.filter(r => !r.skipped).length;
-
-  // Run lifecycle tests (init, create, import, delete) ONLY if no command filter is specified
+  const standardDuration = (Date.now() - startTime) / 1000;
+  const standardResults = results.map(result => ({ ...result, group: 'standard' }));
+  const children = [{ key: 'standard', label: 'Standard command cases', result: {
+    success: results.every(result => result.passed || result.skipped), results: [...standardResults], duration: standardDuration
+  } }];
+  // Preserve child provenance and failures; parent counts include each child once.
   if (!commandFilter) {
-    const lifecycleResults = runLifecycleTestsWrapper();
-    if (lifecycleResults && !lifecycleResults.skipped && lifecycleResults.results) {
-      // Merge lifecycle results into command test results
-      results.push(...lifecycleResults.results);
-      passedCount += lifecycleResults.passedCount || 0;
-      totalCount += lifecycleResults.totalCount || 0;
-      printInfo(`  (Including ${lifecycleResults.passedCount || 0}/${lifecycleResults.totalCount || 0} lifecycle tests)`);
-    }
-
-    // Run pull workflow tests (git ref switching with verification)
-    const pullResults = runPullTestsWrapper();
-    if (pullResults && !pullResults.skipped && pullResults.results) {
-      // Merge pull results into command test results
-      results.push(...pullResults.results);
-      passedCount += pullResults.passedCount || 0;
-      totalCount += pullResults.totalCount || 0;
-      printInfo(`  (Including ${pullResults.passedCount || 0}/${pullResults.totalCount || 0} pull workflow tests)`);
-    }
-
-    // Run full pull tests (no --files — exercises full-pull path + conflict detection)
-    const fullPullResults = runFullPullTestsWrapper();
-    if (fullPullResults && !fullPullResults.skipped && fullPullResults.results) {
-      results.push(...fullPullResults.results);
-      passedCount += fullPullResults.passedCount || 0;
-      totalCount += fullPullResults.totalCount || 0;
-      printInfo(`  (Including ${fullPullResults.passedCount || 0}/${fullPullResults.totalCount || 0} full pull tests)`);
-    }
-
-    // Run --sync-xml integration tests (end-to-end: detect mismatch → rewrite → re-pull)
-    const syncXmlResults = runSyncXmlTestsWrapper();
-    if (syncXmlResults && !syncXmlResults.skipped && syncXmlResults.results) {
-      results.push(...syncXmlResults.results);
-      passedCount += syncXmlResults.passedCount || 0;
-      totalCount += syncXmlResults.totalCount || 0;
-      printInfo(`  (Including ${syncXmlResults.passedCount || 0}/${syncXmlResults.totalCount || 0} sync-xml tests)`);
-    }
-
-    // Run XML-only object pull tests (TABL, DTEL, TTYP via --files name.type.xml)
-    const xmlOnlyResults = runXmlOnlyTestsWrapper();
-    if (xmlOnlyResults && !xmlOnlyResults.skipped && xmlOnlyResults.results) {
-      results.push(...xmlOnlyResults.results);
-      passedCount += xmlOnlyResults.passedCount || 0;
-      totalCount += xmlOnlyResults.totalCount || 0;
-      printInfo(`  (Including ${xmlOnlyResults.passedCount || 0}/${xmlOnlyResults.totalCount || 0} xml-only tests)`);
-    }
-
-    // Run async pull tests (>10 files → background job path)
-    const asyncPullResults = runAsyncPullTestsWrapper();
-    if (asyncPullResults && !asyncPullResults.skipped && asyncPullResults.results) {
-      results.push(...asyncPullResults.results);
-      passedCount += asyncPullResults.passedCount || 0;
-      totalCount += asyncPullResults.totalCount || 0;
-      printInfo(`  (Including ${asyncPullResults.passedCount || 0}/${asyncPullResults.totalCount || 0} async-pull tests)`);
+    for (const [key, label, run] of [
+      ['lifecycle', 'Lifecycle', runLifecycleTestsWrapper], ['pull', 'Pull workflow', runPullTestsWrapper],
+      ['fullPull', 'Full pull', runFullPullTestsWrapper], ['syncXml', 'Sync-XML', runSyncXmlTestsWrapper],
+      ['xmlOnly', 'XML-only', runXmlOnlyTestsWrapper], ['asyncPull', 'Async pull', runAsyncPullTestsWrapper]
+    ]) {
+      let result;
+      try { result = run(); } catch (error) { result = { success: false, blocked: true, error: diagnostic(error.message), results: [] }; }
+      children.push({ key, label, result });
+      standardResults.push(...(result?.results || []).map(item => ({ ...item, group: key })));
     }
   }
+  results.splice(0, results.length, ...standardResults);
+  const duration = ((Date.now() - startTime) / 1000).toFixed(1);
+  const passedCount = results.filter(r => r.passed && !r.skipped).length;
+  const totalCount = results.filter(r => !r.skipped).length;
+  const childrenPassed = children.every(child => child.result?.success);
 
-  if (passedCount === totalCount) {
+  if (passedCount === totalCount && childrenPassed) {
     printSuccess(`Command tests: ${passedCount}/${totalCount} passed (${duration}s)`);
-    return { success: true, results, duration, passedCount, totalCount };
+    return { success: true, results, children, duration, passedCount, totalCount };
   } else {
     printError(`Command tests: ${passedCount}/${totalCount} passed (${duration}s)`);
 
@@ -691,7 +654,7 @@ function runCommandTests(demoMode = false, commandFilter = null) {
       }
     }
 
-    return { success: false, results, duration, passedCount, totalCount };
+    return { success: false, results, children, duration, passedCount, totalCount };
   }
 }
 
@@ -823,7 +786,7 @@ const SUITES = [
   { key: 'lifecycle',      flag: '--lifecycle',      label: 'Lifecycle Tests',                       run: () => runLifecycleTestsWrapper(),                                    ciDefault: false,       needsAbap: true,    subHeader: 'Running Lifecycle Tests Only' },
   { key: 'pull',           flag: '--pull',           label: 'Pull Tests',                            run: () => runPullTestsWrapper(),                                         ciDefault: false,       needsAbap: true,    subHeader: 'Running Pull Tests Only' },
   { key: 'fullPull',       flag: '--full-pull',      label: 'Full Pull Tests',                       run: () => runFullPullTestsWrapper(),                                     ciDefault: false,       needsAbap: true,    subHeader: 'Running Full Pull Tests Only (no --files)' },
-  { key: 'conflict',       flag: '--conflict',       label: 'Conflict Detection Tests',              run: () => runConflictTestsWrapper(),                                     ciDefault: false,       needsAbap: true,    subHeader: 'Running Conflict Detection Tests Only' },
+  { key: 'conflict',       flag: '--conflict',       label: 'Conflict Detection Tests',              run: () => runConflictTestsWrapper(),                                     ciDefault: true,        needsAbap: true },
   { key: 'syncXml',        flag: '--sync-xml',       label: '--sync-xml Integration Tests',          run: () => runSyncXmlTestsWrapper(),                                      ciDefault: false,       needsAbap: true,    subHeader: 'Running --sync-xml Integration Tests Only' },
   { key: 'xmlOnly',        flag: '--xml-only',       label: 'XML-Only Object Pull Tests',            run: () => runXmlOnlyTestsWrapper(),                                      ciDefault: false,       needsAbap: true,    subHeader: 'Running XML-Only Object Pull Tests Only' },
   { key: 'junit',          flag: '--junit',          label: 'JUnit Output Tests',                    run: () => runJUnitTestsWrapper(),                                        ciDefault: true,        needsAbap: true     },
@@ -840,56 +803,11 @@ const SUITES = [
 ];
 
 
-function printSummary(results) {
-  printHeader('TEST SUITE SUMMARY');
-
-  let totalDuration = 0;
-  let allPassed = true;
-
-  // Walk SUITES in declaration order so summary output preserves the
-  // (intentionally-ordered) sequence developers and CI logs are used to.
-  for (const suite of SUITES) {
-    const r = results[suite.key];
-    if (!r) continue;
-
-    if (r.skipped) {
-      // Some runners attach an explanatory `error` field to a skip; surface it.
-      printWarning(`${suite.label}: SKIPPED${r.error ? ` - ${r.error}` : ''}`);
-      continue;
-    }
-
-    if (r.duration != null) totalDuration += parseFloat(r.duration);
-
-    // Jest doesn't expose passed/total counts; suppress when missing so the line
-    // reads `npm test (Jest): PASSED (12.3s)` rather than `/<undef> PASSED`.
-    const counts = (r.passedCount != null && r.totalCount != null)
-      ? `${r.passedCount}/${r.totalCount} `
-      : '';
-    const durationStr = r.duration != null ? ` (${r.duration}s)` : '';
-
-    if (r.success) {
-      printSuccess(`${suite.label}: ${counts}PASSED${durationStr}`);
-    } else {
-      printError(`${suite.label}: ${counts}FAILED${durationStr}`);
-      allPassed = false;
-    }
-  }
-
-  console.log('\n' + '='.repeat(70));
-  if (allPassed) {
-    console.log(colorize('bright', colorize('green', `  ✅ ALL TESTS PASSED (Total: ${totalDuration.toFixed(1)}s)`)));
-  } else {
-    console.log(colorize('bright', colorize('red', `  ❌ SOME TESTS FAILED (Total: ${totalDuration.toFixed(1)}s)`)));
-  }
-  console.log('='.repeat(70) + '\n');
-
-  return allPassed;
-}
-
 /**
  * Main function
  */
 async function main() {
+  const started = Date.now();
   const args = process.argv.slice(2);
 
   // --setup: run only the setup phase (clone repos, register in ABAP, activate objects)
@@ -929,54 +847,52 @@ async function main() {
       .filter(s => s.ciDefault === 'localOnly')
       .map(s => s.key);
     if (dropped.length > 0) {
-      printInfo(`  ⚠️  CI environment detected — skipping local-only suites: ${dropped.join(', ')}`);
+      printInfo(`  ⚠️  CI environment detected — not selecting local-only suites: ${dropped.join(', ')}`);
     }
   }
 
   printHeader('UNIFIED TEST SUITE');
 
   const results = {};
-
-  // Run setup phase before any ABAP-dependent integration tests.
-  // Skipped when running Jest-only (no ABAP connection needed).
-  // --no-setup flag disables auto-setup for developers who manage prerequisites manually.
-  // SO10 owns its clone and prerequisites; global setup would activate unrelated fixtures.
-  const needsAbap = toRun.some(s => s.needsAbap && !(s.key === 'cmd' && commandFilter === 'so10'));
-  const skipAutoSetup = args.includes('--no-setup');
-  if (needsAbap && !skipAutoSetup) {
-    const setupResult = runSetup(repoRoot, {
-      printSubHeader, printInfo, printSuccess, printError, printWarning, colorize
-    });
-    if (!setupResult.success && setupResult.failedCount > 0) {
-      printError('  Setup failed — aborting test run. Fix the setup errors above and retry.');
-      printInfo('  Tip: run `npm run test:setup` standalone to diagnose.');
-      process.exit(1);
+  fs.rmSync(path.join(repoRoot, REPORT_DIR), { recursive: true, force: true });
+  let setupDuration = 0;
+  let setupError;
+  try {
+    const needsAbap = toRun.some(s => s.needsAbap && !(s.key === 'cmd' && commandFilter === 'so10'));
+    if (needsAbap && !args.includes('--no-setup')) {
+      const setupStarted = Date.now();
+      try {
+        const setupResult = runSetup(repoRoot, {
+          printSubHeader, printInfo, printSuccess, printError, printWarning, colorize
+        }, { includeConflict: toRunKeys.has('conflict') });
+        if (!setupResult?.success) setupError = 'Setup failed — inspect setup diagnostics and verify fixtures before retrying';
+      } catch (error) { setupError = `Setup failed: ${diagnostic(error.message)}`; }
+      setupDuration = (Date.now() - setupStarted) / 1000;
     }
-    printInfo('');
-  }
-
-  // Execute selected suites in declaration order.
-  // - Honors `subHeader` (printed before invocation).
-  // - Honors `cooldownAfter` (15s pause when the named suite also ran this invocation —
-  //   currently only `drop` after `cmd`, waiting for the EZABAPGIT lock to drain).
-  // - Honors `async: true` for runners that return a Promise (only `cmd` today).
-  const ctx = { demoMode, commandFilter };
-  for (const suite of toRun) {
-    if (suite.cooldownAfter && toRunKeys.has(suite.cooldownAfter)) {
-      printInfo(`  Cooling down 15s after ${suite.cooldownAfter} tests before ${suite.key} tests...`);
-      await new Promise(r => setTimeout(r, 15000));
+    const ctx = { demoMode, commandFilter };
+    for (const suite of toRun) {
+      if (setupError) { results[suite.key] = { success: false, blocked: true, error: setupError, results: [] }; continue; }
+      if (suite.cooldownAfter && toRunKeys.has(suite.cooldownAfter)) {
+        printInfo(`  Cooling down 15s after ${suite.cooldownAfter} tests before ${suite.key} tests...`);
+        await new Promise(r => setTimeout(r, 15000));
+      }
+      if (suite.subHeader) printSubHeader(suite.subHeader);
+      const suiteStarted = Date.now();
+      try { results[suite.key] = await suite.run(ctx); }
+      catch (error) { results[suite.key] = { success: false, blocked: true, error: diagnostic(error.message), results: [] }; }
+      if (results[suite.key]) results[suite.key].duration = (Date.now() - suiteStarted) / 1000;
     }
-    if (suite.subHeader) printSubHeader(suite.subHeader);
-    results[suite.key] = suite.async ? await suite.run(ctx) : suite.run(ctx);
-  }
-
-  // Print summary and exit with appropriate code
-  const allPassed = printSummary(results);
-
-  if (!allPassed) {
-    process.exit(1);
+  } finally {
+    let sha = process.env.GIT_COMMIT;
+    if (!sha) {
+      try { sha = execSync('git rev-parse HEAD', { cwd: repoRoot, encoding: 'utf8', stdio: 'pipe' }).trim(); } catch { /* Missing SHA is explicit. */ }
+    }
+    const summary = buildSummary(SUITES, results, toRunKeys, { sha, wallTime: (Date.now() - started) / 1000, setupDuration });
+    writeReports(repoRoot, summary, results);
+    printReport(summary);
+    if (!summary.success) process.exit(1);
   }
 }
 
 if (require.main === module) main();
-module.exports = { runCommandTests, runDemoCommand, runDemoCommandTests, main, SUITES };
+module.exports = { runJestTests, runCommandTests, runDemoCommand, runDemoCommandTests, main, SUITES };

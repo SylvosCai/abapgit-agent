@@ -4,6 +4,21 @@ const path = require('node:path');
 const http = require('node:http');
 const { fixture } = require('../helpers/central-catalog');
 const { helper, serveUrl, bitwarden, result } = require('../../src/utils/credential-provider');
+function processState(pid, platform = process.platform) {
+  try {
+    if (platform === 'linux') {
+      const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8').match(/^\d+ \([\s\S]*\) ([A-Za-z]) /);
+      if (!stat) throw new Error('Invalid process state');
+      return stat[1];
+    }
+    const state = require('node:child_process').execFileSync('/bin/ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8', stdio: 'pipe' }).trim();
+    if (!/^[A-Za-z]/.test(state)) throw new Error('Invalid process state');
+    return state;
+  } catch (error) {
+    try { process.kill(pid, 0); } catch (probeError) { if (probeError.code === 'ESRCH') return ''; throw probeError; }
+    throw error;
+  }
+}
 const id = '11111111-1111-4111-8111-111111111111';
 describe('credential provider trust boundaries', () => {
   let f;
@@ -31,12 +46,27 @@ describe('credential provider trust boundaries', () => {
     const code = `const {spawn}=require('node:child_process'); const fs=require('node:fs'); const c=spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'inherit'}); fs.writeFileSync(${JSON.stringify(pidFile)},String(c.pid)); setInterval(()=>{},1000);`;
     await expect(execute(f, code)).rejects.toThrow('timeout');
     const pid = Number(fs.readFileSync(pidFile, 'utf8'));
-    // A killed child may briefly remain a zombie; ps state must not be runnable.
-    const { execFileSync } = require('node:child_process');
-    let state = '';
-    try { state = execFileSync('/bin/ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' }).trim(); } catch {}
+    // A killed child may briefly remain a zombie; failed probes are not proof of termination.
+    const state = processState(pid);
     expect(state === '' || state.startsWith('Z')).toBe(true);
   }, 20000);
+  test('Linux process probe works without BusyBox ps and cannot silently pass a failed read', () => {
+    const read = jest.spyOn(fs, 'readFileSync'), kill = jest.spyOn(process, 'kill');
+    try {
+      read.mockReturnValueOnce('123 (node child) Z 1 2'); expect(processState(123, 'linux')).toBe('Z');
+      read.mockImplementationOnce(() => { throw new Error('unavailable proc'); }); kill.mockReturnValueOnce(true);
+      expect(() => processState(123, 'linux')).toThrow('unavailable proc');
+      read.mockImplementationOnce(() => { throw new Error('gone'); }); kill.mockImplementationOnce(() => { throw Object.assign(new Error('gone'), { code: 'ESRCH' }); });
+      expect(processState(123, 'linux')).toBe('');
+      read.mockReturnValueOnce('malformed'); kill.mockReturnValueOnce(true); expect(() => processState(123, 'linux')).toThrow('Invalid process state');
+      const ps = jest.spyOn(require('node:child_process'), 'execFileSync');
+      try {
+        ps.mockImplementationOnce(() => { throw new Error('unsupported ps option'); }); kill.mockReturnValueOnce(true);
+        expect(() => processState(123, 'darwin')).toThrow('unsupported ps option');
+        ps.mockReturnValueOnce(''); kill.mockReturnValueOnce(true); expect(() => processState(123, 'darwin')).toThrow('Invalid process state');
+      } finally { ps.mockRestore(); }
+    } finally { read.mockRestore(); kill.mockRestore(); }
+  });
   test.each(['http://127.0.0.1:8087', 'https://[::1]:8087', 'http://[::1]:0', 'http://[::1]:65536', 'http://[::1]:8087/status', 'http://user@[::1]:8087', 'http://[::1]:8087?x=1', 'http://[::1]:8087#x'])('rejects unsafe serve endpoint %s before requests', value => {
     expect(() => serveUrl(value)).toThrow();
   });

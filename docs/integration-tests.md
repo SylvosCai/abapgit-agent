@@ -8,9 +8,10 @@ nav_order: 4
 # Integration Test Guide
 
 Integration tests run the abapgit-agent CLI end-to-end against a real ABAP system.
-The test suite is **self-organizing**: on the first run it automatically clones all
-required test repos and activates the necessary ABAP objects. Subsequent runs skip
-any setup that is already in place.
+The test suite automatically clones required repositories and activates ordinary
+test objects. Subsequent runs skip setup that is already in place. Conflict
+fixtures are different: installation is maintainer-owned; setup verifies the
+Git bundle, and the runner verifies installed SAP identities before any changes.
 
 ## Exclusive Jenkins execution
 
@@ -37,7 +38,7 @@ baseline before resuming after an abort; never force-unlock an active test.
 
 | Requirement | Notes |
 |---|---|
-| Node.js ≥ 16 | `node --version` |
+| Node.js ≥ 18 | `node --version` |
 | Configured ABAP system | BAS/on-premise with abapgit-agent ABAP backend installed |
 | `.abapGitAgent` in project root | Created by `abapgit-agent init`; must contain valid credentials |
 | Write access to test repos | Your own forks of the `github.com/SylvosCai/abgagt-*` reference repos — the public repos are read-only for external users. See [Test Repo Access Requirements](#test-repo-access-requirements). |
@@ -74,7 +75,9 @@ npm test
 On **first run** `npm run test:all` prints a setup phase that:
 1. Clones each test repo to `/tmp/abgagt-*-test/`
 2. Registers it in the ABAP system (`create`)
-3. Activates all test objects (`pull --conflict-mode ignore`)
+3. Activates ordinary test objects (`pull --conflict-mode ignore`)
+4. Verifies the dedicated conflict repository's refs and seven-file bundle without
+   installing or resetting its SAP objects
 
 On **subsequent runs** setup detects that the ABAP objects are already active and
 skips all registration/activation steps — adding only a few seconds overhead.
@@ -89,7 +92,7 @@ skips all registration/activation steps — adding only a few seconds overhead.
 | SO10 | `npm run test:so10` | Standard text lifecycle and optional cross-client COPY | — (clone-only repo; no ABAP package) |
 | Pull workflow | `npm run test:pull` | Git ref switching (tags/branches) | `$ABGAGT_PULL_TEST` |
 | Full pull | `npm run test:full-pull` | Pull without `--files` | `$ABGAGT_PULL_TEST` |
-| Conflict detection | `npm run test:conflict` | Six real pull conflict scenarios and finally cleanup | `$ABGABT_PULL_TEST` |
+| Conflict detection | `npm run test:conflict` | Six real pull conflict scenarios and finally cleanup | `$ABGAGT_CF_TEST` |
 | Sync-XML | `npm run test:sync-xml` | `--sync-xml` flag end-to-end | `$ABGAGT_PULL_TEST` |
 | XML-only | `npm run test:xml-only` | TABL/DTEL/TTYP via `.xml` files | `$ABGAGT_PULL_TEST` |
 | Drop | `npm run test:drop` | `drop` command per object type | `$ABGAGT_DROP_TEST` |
@@ -104,15 +107,56 @@ skips all registration/activation steps — adding only a few seconds overhead.
 | HANA | `npm run test:hana` | `hana view/schema/table` commands against a real HANA tenant | — (HANA-only repo; no ABAP package) |
 | DTEL SCRLEN | `npm run test:dtel-scrlen` | `pull` correctly fails (exit 1, ❌) and surfaces the cause when a DTEL's SCRTEXT exceeds its SCRLEN | `$ABGABT_PULL_TEST` (uses fixture branch `test/dtel-scrlen` of `abgagt-pull-test`) |
 
+### Sync-XML fixture cleanup
+
+The Sync-XML runner uses a disposable clone of `testRepos.pull` and records the
+starting SHA of `feature/sync-xml-test` before creating test commits. Timestamp
+changes remain necessary to exercise deserialization and nonempty commit amends.
+Those commits are temporary: `finally` restores the exact starting SHA using an
+explicit expected-tip lease, then verifies the remote SHA. Cleanup refuses an
+unknown writer's tip and a failed cleanup fails the suite. Main, tags and other
+branches are not reset. This prevents future history growth; it does not remove
+previously accumulated commits or reset the SAP objects.
+
 ### Conflict command fixtures
 
-`tests/integration/conflict-runner.js` reuses `testRepos.pull` and the existing pull repository. Install the dedicated `ZCL_ABGAGT_CF_STATE`, `ZIF_ABGAGT_CF_STATE`, `ZABGAGT_CF_STATE` and `ZCL_ABGAGT_CF_EDIT` fixtures before execution. The configured fixture package is `$ABGABT_PULL_TEST`; the runner verifies exact object/package identities and the three-field table schema before changing anything.
+`tests/integration/conflict-runner.js` requires `testRepos.conflict` in
+`.abapGitAgent`, independently of `testRepos.pull`. There is no built-in conflict
+repository URL. In CI, set it in Jenkins's managed job configuration; the hook
+forwards the entire `testRepos` section to `.abapGitAgent`. Missing or blank
+configuration fails before Git or SAP access when conflict is selected; other
+explicit suites do not require it. The fixture's default branch is `main` (BASE).
+
+Register the dedicated repository in package `$ABGAGT_CF_TEST` and install
+`ZCL_ABGAGT_CI_CF_STATE`, `ZIF_ABGAGT_CI_CF_STATE`, `ZABGAGT_CI_CF_ST` and
+`ZCL_ABGAGT_CI_CF_EDIT` before execution. Both the package and object names are
+separate from the existing pull fixtures. A package already versioned by another
+repository cannot be reused: leave its registration and objects untouched.
+Confirm the new identities are unused, or are owned conflict-test fixtures;
+never replace unknown existing objects to satisfy setup. The runner verifies all four
+object/package identities, source markers on the class/interface and editor, and the exact
+three-field table schema before any pull or helper execution.
+
+Setup clones to `os.tmpdir()/abgagt-conflict-test`, checks the configured origin,
+fetches refs and verifies the seven fixture source/XML files at `main` and all
+three scenario refs. No package descriptor or ordinary pull fixture is required.
+Conflict setup never registers, installs or overrides SAP objects. It runs only
+when conflict is selected (including default `test:all`), or during explicit
+`test:setup`; Jest-only and other explicit suites do not require this bundle.
+`--no-setup` bypasses Git setup, not the runner's SAP ownership checks.
 
 The repository must provide `test/conflict-command-base`, `test/conflict-command-git` and `test/conflict-command-partial`. The partial ref deliberately references a missing type in the class while changing the interface; it must produce a real interface-success/class-failure import, not an all-object preflight rejection. SAP retains the attempted failed-class source: the test asserts that a normal repair reports `SYSTEM_EDIT` only for that class without changing either checkpoint, then explicitly replaces only the owned failed class and verifies a clean normal pull.
 
 Six scenarios verify unchanged source/canonical XML, Git-only changes, SAP-only changes, changes on both sides, explicit owned-fixture ignore, and partial-success checkpoints. Assertions inspect structured CLI results, actual active source and read-only `ZABGAGT_OBJ_META` entries. Unknown or failed previews cannot count as absence. The final cleanup restores only the three named fixtures to the base ref and removes the isolated local workspace; it does not drop objects or erase checkpoints.
 
-The SAP-edit cases call `abapgit-agent run --class ZCL_ABGAGT_CF_EDIT --json`. This helper modifies only the dedicated class's `GET_VERSION` method, checks its package/authorization/source marker, and never updates checkpoint records. Agents need explicit authorization for this named execution before running the native suite. The six mocked runner regressions do not establish SAP correctness. This remains an explicitly selected suite, not a CI-default suite; do not run it concurrently against the same fixtures.
+The SAP-edit cases call `abapgit-agent run --class ZCL_ABGAGT_CI_CF_EDIT --json`. This helper modifies only the dedicated class's `GET_VERSION` method, checks its package/authorization/source marker, and never updates checkpoint records. Agents need explicit authorization for this named execution before running the native suite. Mocked runner regressions do not establish SAP correctness. Conflict detection is
+a first-class default `test:all` group, in addition to the existing default
+suites; `test:conflict` selects it alone. Execution requires authorization for the
+named helper, including in Jenkins. Do not run concurrently against the same
+fixtures. A prerequisite or earlier scenario failure leaves later cases explicitly
+blocked/not run; cleanup runs from `finally` only after ownership is verified.
+A successful report has six named scenarios plus one cleanup, not seven conflict
+scenarios.
 
 > **Note:** Most command tests use objects in the project package. Exceptions: `run` requires `$ABGAGT_RUN_TEST`, `syntax` FUGR tests require `$ABGAGT_SYNTAX_TEST`, RAP syntax/view cases use `$ABGAGT_DROP_TEST`, `junit` requires `$ABGAGT_UNIT_TEST`, `debug` requires `$ABGAGT_DEBUG_TEST`, and `exclude` requires `$ABGAGT_EXCL_TEST` — all are set up automatically by the setup phase. The `hana` suite is different: its test repo (`abgagt-hta-test`) holds only HANA artifacts (`.calculationview` etc.), so setup just clones it — the HANA tenant connection comes from your `.abapGitAgent` and the test deploys/drops via the `hana` command itself.
 
@@ -229,6 +273,10 @@ creation, pushes, abapGit registrations). These suites require:
 - **You must fork the repos** (or host your own copies) and configure your forks via
   `testRepos` in `.abapGitAgent`.
 
+Conflict needs Git read access to its dedicated repository and all three refs;
+it never pushes. SAP fixture installation and the named helper authorization are
+separate prerequisites, not granted by repository access.
+
 SO10 is clone-only and needs only Git read access. Its default fixture is
 `https://github.tools.sap/I045696/abgagt-so10-test.git`; override `testRepos.so10`
 if that URL is not accessible. A replacement must preserve the committed
@@ -257,6 +305,7 @@ variants. It has no `.abapgit.xml` or ABAP package.
 {
   "testRepos": {
     "pull":      "https://github.com/your-org/abgagt-pull-test.git",
+    "conflict":  "https://github.com/your-org/abgagt-conflict-test.git",
     "drop":      "https://github.com/your-org/abgagt-drop-test.git",
     "customize": "https://github.com/your-org/abgagt-customize-test.git",
     "lifecycle": "https://github.com/your-org/abgagt-lifecycle-test.git",
@@ -278,6 +327,92 @@ repos you are overriding.
 3. Ensure `gitUsername`/`gitPassword` in `.abapGitAgent` have **push access** to repos
    that their suites push. SO10 is clone-only and needs only Git read access.
 
+## Synchronizing test repository copies
+
+Run the development utility from an abapgit-agent checkout (Node.js 18+, Git, OpenSSH and `gh`; POSIX):
+
+```bash
+node scripts/sync-test-repos.js --config /path/to/.abapGitAgent
+node scripts/sync-test-repos.js --config /path/to/.abapGitAgent --repo conflict
+```
+
+Dry-run is the default. `--repo` selects one **configuration key**. Sources are read dynamically from that file's `testRepos`; only remote Enterprise commits are used, never local working-tree content. Destinations are existing `git@github.com:SylvosCai/<source-repository-name>.git` copies. Missing repositories/read failures are errors, not empty repositories. The script never creates repositories, changes visibility/default branches, or updates existing working trees/remotes.
+
+### Credential selection
+
+- With `gitProfile`, the utility passes only the Git binding to the existing central catalog/provider resolver. It enforces the profile's HTTPS origin and never initializes a SAP connection. Profile/provider failures stop initialization; there is no fallback to native or flat credentials.
+- Without a profile, configured `gitUsername`/`gitPassword` (or legacy `GIT_USERNAME`/`GIT_PASSWORD` environment fields) require both values and an explicit `testRepoSync.legacyOrigin`. Otherwise the utility uses native Git authentication. Native helpers must already work noninteractively under the executing OS user. URL rewrites that change the configured recipient/repository are refused, including native Git rewrites.
+- Resolved source credentials are supplied only to Enterprise Git children through a process-scoped helper. They are not written to URLs, arguments, Git configuration or reports. Redirects are disabled and HTTPS verification is enforced. Credential values must be single-line for Git's helper protocol.
+- Destination Git uses existing SSH configuration/ssh-agent with batch mode and host-key checking. It receives neither source credentials nor credential-provider environment. GitHub metadata uses **separately stored** `gh --hostname github.com` authentication, not Enterprise token environment variables. Authenticate `gh` for GitHub.com separately before running.
+
+An optional existing SSH host alias can select a specific identity without changing global settings:
+
+```json
+{
+  "testRepoSync": {
+    "sshHost": "github-sylvos"
+  }
+}
+```
+
+That alias must resolve to `github.com` or `ssh.github.com`. For legacy flat credentials only, add `"legacyOrigin": "https://your-enterprise-host"` in the same section. The destination owner is always **SylvosCai**, not Sylvos.
+
+### Public commit identity
+
+Configure the identity for your own fixture commits independently of Git authentication:
+
+```json
+{
+  "testRepoSync": {
+    "publicIdentity": {
+      "name": "Sylvos Cai",
+      "email": "sylvos.cai@sap.com"
+    }
+  }
+}
+```
+
+The email selects user-owned author and committer fields separately, case-insensitively. Newly reachable commits with that email must use the configured name in each matching field. Other contributors retain their identities. Mismatches block the entire repository, even with an approved snapshot; findings identify the commit and role without echoing arbitrary identity text. Deleted historical commits are checked too.
+
+Missing identity configuration blocks new publication during dry-run; `--apply` rejects it before initializing credentials or contacting remotes. An already synchronized repository can still be checked read-only. This guard neither rewrites commits nor changes their email/signature. Create commits correctly upstream: do not derive author names from an Enterprise login or SSH identity. Keeping the same embedded name/email on both hosts preserves exact SHAs; GitHub account linkage and signature badges are separate email/key settings, not prerequisites for this name check.
+
+### Read → compare → review → apply → verify
+
+The utility processes repositories sequentially in disposable bare directories. It reads all branches/tags, fetches public target refs **before** private source refs (avoiding private-commit negotiation with GitHub.com), and classifies unchanged/new/fast-forward/non-fast-forward/changed-tag/target-only refs. Target-only refs are retained. Any divergence, changed existing tag or publication finding blocks the whole repository.
+
+Newly reachable commits/objects are reviewed, including deleted historical content and annotated tags. The built-in scan blocks sensitive configuration/key paths, credential patterns and confidentiality markers; it has bounded object/output sizes. This is a screening aid, **not a complete confidentiality audit**: review the reported Enterprise commits and tag objects before approving publication. Existing public copies are not permission to publish new Enterprise content. Findings cannot be bypassed with an approval file.
+
+Keep plans/approval files in private local storage, not in the repository. Dry-run writes a JSON plan to stdout, including per-repository `changes`, `history` and an `approval` snapshot with `reviewed: false`. To apply, first obtain explicit source/destination/history approval, then put the approved entries into a separate file:
+
+```json
+{
+  "version": 1,
+  "repositories": [
+    {
+      "key": "conflict",
+      "source": "https://your-enterprise-host/owner/abgagt-conflict-test.git",
+      "target": "git@github.com:SylvosCai/abgagt-conflict-test.git",
+      "fingerprint": "copy the exact fingerprint from the reviewed dry-run",
+      "reviewed": true
+    }
+  ]
+}
+```
+
+Do not set `reviewed: true` before approval. The fingerprint binds the exact source/destination, all advertised refs, visibility/default branch, newly reachable history and public identity policy. Source/ref/metadata/policy changes require a new dry-run and approval.
+
+```bash
+node scripts/sync-test-repos.js --config /path/to/.abapGitAgent --repo conflict --apply --approval /path/to/approved-scope.json
+```
+
+Apply uses explicit new-ref/branch-fast-forward refspecs with exact expected-target leases, followed by a per-repository atomic push. The `--force-with-lease=<ref>:<expected-SHA>` mechanism protects races; it is not used to permit non-fast-forwards. There is no blanket mirror/force, deletion, changed-tag update, non-atomic fallback or protection bypass. Remote SHAs and metadata are verified after pushing. Push failures are not retried automatically and must be inspected before retrying.
+
+Results distinguish `planned`, `unchanged`, `applied`, `blocked` and `error`. Dry-run returns zero for a complete unblocked plan; apply returns zero only when requested synchronization is complete. Blocked/read-failed/uncertain repositories yield nonzero even if other repositories succeeded. Each Git/SSH/API process has a 60-second timeout; provider lookup uses the existing bounded resolver. There are no automatic retries.
+
+### Scheduler prerequisites
+
+The script is independently runnable by a scheduler; no schedule is installed. Use an explicit config path and the scheduler OS user's `HOME`, executable `PATH`, central catalog (`ABAP_SYSTEMS_PATH` if needed), provider access and `SSH_AUTH_SOCK`/SSH identity. Bitwarden-backed profiles require that user's accessible, unlocked local service; CLI adapters must already be executable noninteractively. The same user needs stored GitHub.com `gh` API authentication separately from SSH access, and an explicit `testRepoSync.publicIdentity` policy for publication. Set/check the approved Git author and committer identity in fixture-producing jobs; a personal global Git setting can be overridden by disposable repositories or command-local settings. Missing/locked authentication fails rather than prompting or silently changing routes. Do not put passwords/tokens in scheduled command arguments. Decide cadence and unattended-apply policy separately; a reviewed snapshot is not evergreen approval for future Enterprise commits.
+
 ## Skipping Auto-Setup
 
 If you manage test prerequisites manually (e.g. in CI where setup already ran
@@ -286,6 +421,54 @@ in a prior stage), pass `--no-setup` to skip the setup phase:
 ```bash
 npm run test:all -- --no-setup
 ```
+
+## Retained test results
+
+Every unified test invocation (except setup-only) replaces its owned
+`reports/ci-tests/` directory and writes `summary.json` and per-group JUnit XML,
+including on test, setup or runner failure. `npm test` alone keeps its existing
+Jest behavior; the CLI `unit --json` and `unit --junit-output` contracts are
+unchanged. Reports are ignored by Git.
+
+The console uses emoji **and text**: ✅ passed, ❌ failed, ⏭️ skipped,
+⚪ not selected, 🚫 blocked/not run, and ⚠️ incomplete evidence. Skipped cases
+retain reasons; an unselected suite has no fabricated cases. Missing selected
+results and failed setup cannot become a green 0/0 run.
+
+- Jest cases and file counts come from its structured JSON, not console text.
+  Missing, malformed, empty or inconsistent expected data fails reporting.
+- Full AUnit retains method names, test-class identities and execution times from
+  `unit --json`, and reuses the unit command's JUnit emitter. Method counts and
+  discovered parent-class counts are separate. Zero methods on an expected active
+  class fails; verify its test include XML against `abapgit-agent ref` rather than
+  accepting the CLI's no-tests placeholder.
+- Command Tests includes standard cases and lifecycle, pull, full-pull, Sync-XML,
+  XML-only and async-pull children. Parent counts include each child once; a child
+  executed here is not also labelled as an unselected standalone suite. Separate
+  explicitly selected invocations are separate execution attempts.
+- Group duration is inclusive of child workflows. Unified-run wall time is
+  measured independently, including setup and waits; it is not the sum of groups.
+  Missing case timings remain absent. Count-only runners explicitly state their
+  limits instead of inventing case names or skip counts.
+
+The report identifies the agent SHA and **Additional Tests** scope. Full AUnit
+and earlier changed-ABAP checks are separate phases, even when they execute the
+same method. Static checks remain separate; no unique-coverage total is claimed.
+JUnit names use `jest`, `full-aunit` and `cli-sap` phase/group prefixes;
+`cli-sap.cmd.pull` distinguishes a nested pull attempt from `cli-sap.pull`
+selected standalone. Reporting
+errors appear as `runner evidence` errors, not real ABAP methods or passing cases.
+Diagnostics are bounded, XML-escaped and strip controls, credential fields,
+URLs and raw structured response bodies; reports do not retain runner snapshots
+or raw HTTP output. The temporary raw Jest JSON is removed after collection.
+
+Jenkins archives only `reports/ci-tests/summary.json` and `reports/ci-tests/*.xml`
+and publishes those XML files once in the hook's `finally`, inside the existing
+fixture lock. Earlier unit/static reports are not republished. A publication
+failure cannot replace the original test failure; missing expected JUnit reports
+fail publication. Installation failure before the unified runner starts, or
+abrupt agent/controller loss, can leave no complete summary: a failed/incomplete
+build is not evidence that selected tests ran.
 
 ## CI Environment Variables
 
@@ -334,6 +517,14 @@ The lifecycle test creates and deletes an abapGit repo registration on each run.
 If a previous run crashed mid-test the registration may already exist. The
 `lifecycle-runner.js` detects this and calls `delete` automatically before
 re-running `create`.
+
+It uses a disposable clone and captures the starting `main` SHA before its
+first-commit setup reset. All runner pushes use exact expected-tip leases.
+Import commits are attributed only when their parent matches the expected tip
+and their message contains this run's unique identifier. `finally` restores the
+starting SHA and verifies it; unknown writers, failed reads or cleanup failures
+fail the run. Other refs and preexisting history remain unchanged. This prevents
+future fixture divergence; it does not reconcile already-diverged public history.
 
 ### SO10 Test Fails
 

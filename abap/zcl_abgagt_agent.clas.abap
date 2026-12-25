@@ -41,7 +41,6 @@ CLASS zcl_abgagt_agent DEFINITION PUBLIC FINAL CREATE PUBLIC.
     " Pre-pull remote content is exactly what we need: the git file as committed.
     DATA: mt_remote_files      TYPE zif_abapgit_git_definitions=>ty_files_tt.
     " Error text from get_files_remote() failure, stored for diagnostics.
-    DATA: mv_remote_fetch_error TYPE string.
 
     METHODS configure_credentials
       IMPORTING
@@ -818,12 +817,11 @@ CLASS zcl_abgagt_agent IMPLEMENTATION.
           mt_remote_files = mo_repo->get_files_remote( ).
         ENDIF.
       CATCH zcx_abapgit_exception INTO DATA(lx_remote).
-        " Cannot read remote files — skip conflict check (e.g. auth error pre-pull)
-        mv_remote_fetch_error = lx_remote->get_text( ).
-        RETURN.
+        zcx_abapgit_exception=>raise(
+          iv_text = |Cannot read remote sources for conflict checking; no import: { lx_remote->get_text( ) }| ).
       CATCH cx_root INTO DATA(lx_remote_root).
-        mv_remote_fetch_error = lx_remote_root->get_text( ).
-        RETURN.
+        zcx_abapgit_exception=>raise(
+          iv_text = |Cannot read remote sources for conflict checking; no import: { lx_remote_root->get_text( ) }| ).
     ENDTRY.
 
     mo_source_file_policy->validate_remote( mt_remote_files ).
@@ -919,27 +917,18 @@ CLASS zcl_abgagt_agent IMPLEMENTATION.
 
     rt_entries = VALUE #( FOR ls IN lt_entries_idx ( ls ) ).
 
-    " Read local ABAP system files to enable content-based change detection.
-    " A failure here must NOT wipe rt_entries — remote file data is already
-    " collected and store_pull_metadata depends on it being returned.
-    " On failure we simply skip populating local_content (no LOCAL_EDIT detection).
+    " A failed read cannot establish that overwriting local sources is safe.
     DATA lt_local TYPE zif_abapgit_definitions=>ty_files_item_tt.
-    DATA(lv_local_read_ok) = abap_true.
     TRY.
         IF paths_param_available( ) = abap_true AND mo_obj_filter IS BOUND.
           lt_local = mo_repo->get_files_local_filtered( ii_obj_filter = mo_obj_filter ).
         ELSE.
           lt_local = mo_repo->get_files_local( ).
         ENDIF.
-      CATCH zcx_abapgit_exception cx_root.
-        mo_source_file_policy->handle_local_read_failure( mt_remote_files ).
-        " Cannot read local files — proceed without local_content (no LOCAL_EDIT detection).
-        " rt_entries is already populated with remote data and must be returned as-is so
-        " store_pull_metadata runs and ZABGAGT_OBJ_META (including DEVCLASS) stays up to date.
-        lv_local_read_ok = abap_false.
+      CATCH zcx_abapgit_exception cx_root INTO DATA(lx_local_read).
+        zcx_abapgit_exception=>raise(
+          iv_text = |Cannot read local sources for conflict checking; no import: { lx_local_read->get_text( ) }| ).
     ENDTRY.
-
-    CHECK lv_local_read_ok = abap_true.
     mo_source_file_policy->validate_local( it_files = lt_local it_objects = rt_entries ).
 
     " Build lookup: obj_type + obj_name → local file content (main source only)

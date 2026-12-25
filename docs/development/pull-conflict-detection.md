@@ -97,6 +97,8 @@ After every successful pull, a baseline is written to this transparent table:
 
 ### Detection Logic
 
+Remote or local source-read exceptions abort before deserialization. Pull reports the read failure without importing objects or advancing their baselines; it does not treat a failed read as empty or unchanged content. `--conflict-mode ignore` does not bypass these read guards.
+
 Before calling `deserialize()`, for each file being pulled:
 
 ```
@@ -232,7 +234,7 @@ Pull proceeds as normal — no additional output. Baseline is silently updated a
 | `abap/zcl_abgagt_source_file_policy.clas.abap` | Native source identity/read validation, including RAP policy |
 | `abap/zcl_abgagt_command_pull.clas.abap` | `conflict_mode` in params struct |
 | `src/commands/pull.js` | `--conflict-mode` flag |
-| `tests/integration/conflict-runner.js` | Integration tests (5 scenarios) |
+| `tests/integration/conflict-runner.js` | Six scenarios in the dedicated conflict repository, plus owned-fixture cleanup in `finally` |
 
 ---
 

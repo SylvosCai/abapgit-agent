@@ -194,6 +194,7 @@ CLASS ltcl_repo_local_fails DEFINITION FOR TESTING.
     INTERFACES zif_abapgit_repo.
     DATA mo_log    TYPE REF TO ltcl_log_double.
     DATA mt_remote TYPE zif_abapgit_git_definitions=>ty_files_tt.
+    DATA mv_deserialize_called TYPE abap_bool.
 ENDCLASS.
 
 CLASS ltcl_repo_local_fails IMPLEMENTATION.
@@ -216,6 +217,7 @@ CLASS ltcl_repo_local_fails IMPLEMENTATION.
     rs_checks = VALUE #( ).
   ENDMETHOD.
   METHOD zif_abapgit_repo~deserialize.
+    mv_deserialize_called = abap_true.
   ENDMETHOD.
   METHOD zif_abapgit_repo~get_key.
   ENDMETHOD.
@@ -273,6 +275,7 @@ CLASS ltcl_repo_spy DEFINITION FOR TESTING.
     DATA mt_remote TYPE zif_abapgit_git_definitions=>ty_files_tt.
     DATA mt_local  TYPE zif_abapgit_definitions=>ty_files_item_tt.
     DATA mv_deserialize_called TYPE abap_bool.
+    DATA mv_remote_failure TYPE c LENGTH 1.
 ENDCLASS.
 
 CLASS ltcl_repo_spy IMPLEMENTATION.
@@ -283,6 +286,11 @@ CLASS ltcl_repo_spy IMPLEMENTATION.
     ri_log = mo_log.
   ENDMETHOD.
   METHOD zif_abapgit_repo~get_files_remote.
+    IF mv_remote_failure = 'A'.
+      zcx_abapgit_exception=>raise( 'Remote source unavailable' ).
+    ELSEIF mv_remote_failure = 'R'.
+      RAISE EXCEPTION TYPE cx_sy_zerodivide.
+    ENDIF.
     rt_files = mt_remote.
   ENDMETHOD.
   METHOD zif_abapgit_repo~get_files_local.
@@ -413,8 +421,9 @@ CLASS ltcl_agent DEFINITION FOR TESTING DURATION SHORT RISK LEVEL HARMLESS.
     " --- get_repo_status ---
     METHODS test_get_repo_status_found FOR TESTING.
 
-    " --- store_pull_metadata called despite local read failure ---
-    METHODS test_meta_store_local_fail FOR TESTING RAISING zcx_abapgit_exception.
+    " Failed conflict-source reads must not import or checkpoint.
+    METHODS local_read_failure_stops FOR TESTING RAISING zcx_abapgit_exception.
+    METHODS remote_read_failure_stops FOR TESTING RAISING zcx_abapgit_exception.
 
     " --- XML-only types in build_file_entries_from_remote ---
     METHODS test_xml_tabl_in_entries   FOR TESTING RAISING zcx_abapgit_exception.
@@ -807,19 +816,10 @@ CLASS ltcl_agent IMPLEMENTATION.
   "   - get_files_local raises zcx_abapgit_exception
   "   - deserialize_checks / pull succeed (log status OK)
   "
-  " Expected: store_pull_metadata is called with a non-empty file list
-  " containing the class from the remote fetch.
+  " Expected: stop before deserialization and preserve the old checkpoint.
   "--------------------------------------------------------------------
-  METHOD test_meta_store_local_fail.
-    " Regression test: store_pull_metadata must be called even when get_files_local raises.
-    "
-    " Uses ltcl_repo_local_fails — a hand-written double that:
-    "   get_files_remote → returns mt_remote (one CLAS file)
-    "   get_files_local  → always raises zcx_abapgit_exception (both the plain and filtered variant)
-    "
-    " This avoids cl_abap_testdouble configure_call queue ordering issues where
-    " get_files_local calls from get_local_xml_files consume the configured exception
-    " before build_file_entries_from_remote gets to call it.
+  METHOD local_read_failure_stops.
+    " A hand-written double avoids exception-queue ordering in repeated local reads.
 
     " Set up the manual repo double
     DATA lo_repo TYPE REF TO ltcl_repo_local_fails.
@@ -834,7 +834,7 @@ CLASS ltcl_agent IMPLEMENTATION.
     ls_remote-data     = cl_abap_codepage=>convert_to( source = 'class source' codepage = 'UTF-8' ).
     APPEND ls_remote TO lo_repo->mt_remote.
 
-    " Use the spy detector so we can verify store_pull_metadata was called
+    " No checkpoint may be advanced when the local source cannot be read.
     DATA lo_spy TYPE REF TO ltcl_det_spy.
     lo_spy = NEW ltcl_det_spy( ).
 
@@ -846,26 +846,28 @@ CLASS ltcl_agent IMPLEMENTATION.
     DATA(ls_result) = lo_cut->zif_abgagt_agent~pull(
       iv_url = 'https://example.com/repo.git' ).
 
-    " Pull itself must succeed
+    cl_abap_unit_assert=>assert_false( ls_result-success ).
     cl_abap_unit_assert=>assert_true(
-      act = ls_result-success
-      msg = 'Pull must succeed even when get_files_local raises' ).
+      xsdbool( ls_result-message CS 'Cannot read local sources for conflict checking; no import' ) ).
+    cl_abap_unit_assert=>assert_false( lo_repo->mv_deserialize_called ).
+    cl_abap_unit_assert=>assert_false( lo_spy->mv_store_called ).
+  ENDMETHOD.
 
-    " store_pull_metadata must have been called — the table was not empty
-    cl_abap_unit_assert=>assert_true(
-      act = lo_spy->mv_store_called
-      msg = 'store_pull_metadata must be called even when get_files_local raises' ).
-
-    " The stored entry must match the remote file
-    cl_abap_unit_assert=>assert_equals(
-      act = lines( lo_spy->mt_stored_files ) exp = 1
-      msg = 'Exactly one file entry must be stored in metadata' ).
-    cl_abap_unit_assert=>assert_equals(
-      act = lo_spy->mt_stored_files[ 1 ]-obj_type exp = 'CLAS'
-      msg = 'Stored obj_type must be CLAS' ).
-    cl_abap_unit_assert=>assert_equals(
-      act = lo_spy->mt_stored_files[ 1 ]-obj_name exp = 'ZCL_META_TEST'
-      msg = 'Stored obj_name must be ZCL_META_TEST' ).
+  METHOD remote_read_failure_stops.
+    DO 4 TIMES.
+      DATA(lo_repo) = NEW ltcl_repo_spy( ).
+      lo_repo->mo_log = NEW ltcl_log_double( ).
+      lo_repo->mv_remote_failure = COND #( WHEN sy-index <= 2 THEN 'A' ELSE 'R' ).
+      DATA(lv_mode) = COND string( WHEN sy-index MOD 2 = 0 THEN 'ignore' ELSE 'abort' ).
+      DATA(lo_spy) = NEW ltcl_det_spy( ).
+      DATA(ls_result) = NEW zcl_abgagt_agent( io_repo = lo_repo io_conflict_detector = lo_spy
+        )->zif_abgagt_agent~pull( iv_url = 'https://example.com/repo.git' iv_conflict_mode = lv_mode ).
+      cl_abap_unit_assert=>assert_false( ls_result-success ).
+      cl_abap_unit_assert=>assert_true(
+        xsdbool( ls_result-message CS 'Cannot read remote sources for conflict checking; no import' ) ).
+      cl_abap_unit_assert=>assert_false( lo_repo->mv_deserialize_called ).
+      cl_abap_unit_assert=>assert_false( lo_spy->mv_store_called ).
+    ENDDO.
   ENDMETHOD.
 
   "--------------------------------------------------------------------
@@ -875,8 +877,8 @@ CLASS ltcl_agent IMPLEMENTATION.
   " exactly one entry with obj_type = 'TABL' and obj_name = 'ZMY_TABLE'.
   "--------------------------------------------------------------------
   METHOD test_xml_tabl_in_entries.
-    DATA lo_repo TYPE REF TO ltcl_repo_local_fails.
-    lo_repo = NEW ltcl_repo_local_fails( ).
+    DATA lo_repo TYPE REF TO ltcl_repo_spy.
+    lo_repo = NEW ltcl_repo_spy( ).
     lo_repo->mo_log = NEW ltcl_log_double( ).
     lo_repo->mo_log->mv_status = zif_abapgit_log=>c_status-ok.
 
@@ -917,8 +919,8 @@ CLASS ltcl_agent IMPLEMENTATION.
   " XML-only DTEL file is included in build_file_entries_from_remote.
   "--------------------------------------------------------------------
   METHOD test_xml_dtel_in_entries.
-    DATA lo_repo TYPE REF TO ltcl_repo_local_fails.
-    lo_repo = NEW ltcl_repo_local_fails( ).
+    DATA lo_repo TYPE REF TO ltcl_repo_spy.
+    lo_repo = NEW ltcl_repo_spy( ).
     lo_repo->mo_log = NEW ltcl_log_double( ).
     lo_repo->mo_log->mv_status = zif_abapgit_log=>c_status-ok.
 

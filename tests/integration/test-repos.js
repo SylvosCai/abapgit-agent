@@ -2,13 +2,14 @@
  * Test Repository URL Resolution
  *
  * Resolves test repo URLs from .abapGitAgent config (testRepos section) so that
- * developers can point to their own forks or public mirrors instead of the
- * default github.tools.sap URLs.
+ * developers can point to their own forks or mirrors instead of the built-in
+ * fixture URLs.
  *
- * Configuration (optional — add to .abapGitAgent):
+ * Configuration (conflict required when selected; other entries optional):
  *
  *   "testRepos": {
  *     "pull":      "https://github.com/your-org/abgagt-pull-test.git",
+ *     "conflict":  "https://github.com/your-org/abgagt-conflict-test.git",
  *     "drop":      "https://github.com/your-org/abgagt-drop-test.git",
  *     "customize": "https://github.com/your-org/abgagt-customize-test.git",
  *     "lifecycle": "https://github.com/your-org/abgagt-lifecycle-test.git",
@@ -18,7 +19,7 @@
  *     "so10":      "https://github.tools.sap/your-org/abgagt-so10-test.git"
  *   }
  *
- * Each runner has a built-in fixture URL, with per-environment overrides above.
+ * Conflict requires testRepos.conflict; other runners retain built-in URLs.
  * SO10 uses its clone-only fixture and creates test texts only in the logon client.
  */
 
@@ -70,9 +71,9 @@ const _overrides = loadTestRepos();
 
 /**
  * Returns the URL for the given test repo key, preferring any override
- * configured in .abapGitAgent over the built-in default.
+ * configured in .abapGitAgent over the built-in default. Conflict has no default.
  *
- * @param {'pull'|'drop'|'customize'|'lifecycle'|'debug'|'run'|'syntax'|'unit'|'pullType'|'exclude'|'hana'|'so10'} key
+ * @param {'pull'|'conflict'|'drop'|'customize'|'lifecycle'|'debug'|'run'|'syntax'|'unit'|'pullType'|'exclude'|'hana'|'so10'} key
  * @returns {string}
  */
 function getTestRepoUrl(key) {

@@ -9,6 +9,44 @@ const os = require('os');
 
 const { getTestRepoUrl } = require('./test-repos');
 const { gitExec } = require('./git-helpers');
+const { randomUUID } = require('crypto');
+
+function lifecycleTip(state) {
+  const output = gitExec('git ls-remote --exit-code origin refs/heads/main',
+    { cwd: state.cloneDir, timeout: 120000, stdio: 'pipe' }).trim();
+  const match = output.match(/^([0-9a-f]{40})\s+refs\/heads\/main$/);
+  if (!match) throw new Error('Cannot read lifecycle main SHA');
+  return match[1];
+}
+function assertLifecycleOwner(state) {
+  const tip = lifecycleTip(state);
+  if (tip !== state.expected && tip !== state.pending) throw new Error('Lifecycle main changed by another writer');
+  state.expected = tip; state.pending = null;
+}
+function pushLifecycleCommit(state) {
+  assertLifecycleOwner(state);
+  state.pending = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: state.cloneDir, encoding: 'utf8' }).trim();
+  if (!/^[0-9a-f]{40}$/.test(state.pending)) throw new Error('Invalid lifecycle temporary SHA');
+  gitExec(`git push --force-with-lease=refs/heads/main:${state.expected} origin ${state.pending}:refs/heads/main`,
+    { cwd: state.cloneDir, timeout: 120000, stdio: 'pipe' });
+  state.expected = state.pending; state.pending = null;
+}
+function captureLifecycleImport(state, message) {
+  const tip = lifecycleTip(state);
+  if (tip === state.expected) return;
+  gitExec('git fetch origin main', { cwd: state.cloneDir, timeout: 120000, stdio: 'pipe' });
+  const commit = args => execFileSync('git', args, { cwd: state.cloneDir, encoding: 'utf8', stdio: 'pipe' }).trim();
+  if (commit(['show', '-s', '--format=%P', tip]) !== state.expected || commit(['show', '-s', '--format=%s', tip]) !== message) {
+    throw new Error('Cannot attribute changed lifecycle main to this import');
+  }
+  state.expected = tip;
+}
+function cleanupLifecycleBranch(state) {
+  assertLifecycleOwner(state);
+  if (state.expected !== state.start) gitExec(`git push --force-with-lease=refs/heads/main:${state.expected} origin ${state.start}:refs/heads/main`,
+    { cwd: state.cloneDir, timeout: 120000, stdio: 'pipe' });
+  if (lifecycleTip(state) !== state.start) throw new Error('Lifecycle cleanup SHA verification failed');
+}
 
 // Test repository configuration
 const TEST_REPO_URL = getTestRepoUrl('lifecycle');
@@ -37,33 +75,25 @@ function runFullLifecycleTests(repoRoot, { printSubHeader, printInfo, printSucce
 
   const startTime = Date.now();
   const results = [];
-  const testRepoDir = path.join(os.tmpdir(), 'abgagt-lifecycle-test');
-
-  // Step 1: Clone or update test repo
-  let testDir = testRepoDir;
-  if (fs.existsSync(testDir)) {
-    printInfo('Test repo already exists, using existing copy');
-  } else {
-    printInfo(`Cloning test repo: ${TEST_REPO_URL}`);
-    try {
-      gitExec(`git clone ${TEST_REPO_URL} ${testDir}`);
-    } catch (e) {
-      printError(`Failed to clone repo: ${e.message}`);
-      return { success: false, results: [], error: e.message };
-    }
-  }
+  const testDir = fs.mkdtempSync(path.join(os.tmpdir(), 'abgagt-lifecycle-test-'));
+  const state = { cloneDir: testDir };
+  const runId = randomUUID();
 
   // Helper function to run CLI command in test directory
   const runCli = (cmd, args = []) => {
+    if (cmd === 'import') assertLifecycleOwner(state);
+    let output;
     try {
-      return execFileSync(
+      output = execFileSync(
         'abapgit-agent', [cmd, ...args],
         { cwd: testDir, encoding: 'utf8', timeout: 120000, stdio: ['pipe', 'pipe', 'pipe'] }
       );
     } catch (e) {
       // Return combined stdout+stderr so callers can inspect the actual error message
-      return (e.stdout || '') + (e.stderr || '') || e.message;
+      output = (e.stdout || '') + (e.stderr || '') || e.message;
     }
+    if (cmd === 'import') captureLifecycleImport(state, args[args.indexOf('--message') + 1]);
+    return output;
   };
 
   // Helper function to add test result
@@ -80,6 +110,10 @@ function runFullLifecycleTests(repoRoot, { printSubHeader, printInfo, printSucce
   };
 
   try {
+    printInfo(`Cloning disposable test repo: ${TEST_REPO_URL}`);
+    gitExec(`git clone --branch main ${TEST_REPO_URL} ${testDir}`, { timeout: 120000, stdio: 'pipe' });
+    state.start = state.expected = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: testDir, encoding: 'utf8' }).trim();
+    assertLifecycleOwner(state);
     // Step 3: Reset to first commit
     printInfo('Resetting test repo to first commit...');
     execSync('git checkout main', { cwd: testDir });
@@ -87,29 +121,8 @@ function runFullLifecycleTests(repoRoot, { printSubHeader, printInfo, printSucce
     const firstCommit = execSync('git log --reverse --format=%H', { cwd: testDir, encoding: 'utf8' }).trim().split('\n')[0];
     if (firstCommit) {
       execSync(`git reset --hard ${firstCommit}`, { cwd: testDir });
-      // Force push to reset remote to first commit as well
-      printInfo('Force pushing to reset remote to first commit...');
-      try {
-        gitExec('git push --force origin main', { cwd: testDir });
-      } catch (e) {
-        const errMsg = `git push --force failed: ${e.message.split('\n')[0]}`;
-        printError(`  ${errMsg}`);
-        // Record failures for all expected lifecycle steps so the total count is correct
-        const allSteps = [
-          'health without config', 'init creates config files',
-          'init creates .abapgit-agent.json with package name', 'health with config',
-          'status - repo status checked', 'create repo', 'import objects (async)',
-          'import with --branch main (async)', 'git pull - ZIF_ABGAGT_TEST imported',
-          'git pull - ZABGAGT_LC_TEST (TABL) imported', 'pull activates objects',
-          'ZABGAGT_OBJ_META updated for TABL after pull', 'pull interface change',
-          'inspect syntax check', 'delete repo', 'status - repo deleted'
-        ];
-        allSteps.forEach(name => addResult(name, false, errMsg));
-        const duration = ((Date.now() - startTime) / 1000).toFixed(1);
-        const totalCount = allSteps.length;
-        printError(`Lifecycle tests: 0/${totalCount} passed (${duration}s)`);
-        return { success: false, results, duration, passedCount: 0, totalCount };
-      }
+      printInfo('Temporarily resetting lifecycle main with its exact expected-tip lease...');
+      pushLifecycleCommit(state);
     }
     // Clean up any .abapGitAgent file that might exist from previous runs
     const testConfigPath = path.join(testDir, '.abapGitAgent');
@@ -151,7 +164,7 @@ function runFullLifecycleTests(repoRoot, { printSubHeader, printInfo, printSucce
       if (process.env.TEST_GIT_USR) config.gitUsername = process.env.TEST_GIT_USR;
       if (process.env.TEST_GIT_PSW) config.gitPassword = process.env.TEST_GIT_PSW;
       // Keep referenceFolder as-is for the test environment
-      fs.writeFileSync(path.join(testDir, '.abapGitAgent'), JSON.stringify(config, null, 2));
+      fs.writeFileSync(path.join(testDir, '.abapGitAgent'), JSON.stringify(config, null, 2), { mode: 0o600 });
     }
 
     // Step 7: Run health with config - should work
@@ -201,7 +214,7 @@ function runFullLifecycleTests(repoRoot, { printSubHeader, printInfo, printSucce
 
     // Step 12: Run import command (async with polling)
     printInfo('Importing objects (async job with polling)...');
-    output = runCli('import', ['--message', 'test: initial import']);
+    output = runCli('import', ['--message', `test: initial import [lifecycle ${runId}]`]);
     // Check for async job pattern: job started, polling, completed
     const importPassed = (
       (output.includes('Job started') || output.includes('job started') || output.includes('scheduled as background job')) &&
@@ -211,7 +224,7 @@ function runFullLifecycleTests(repoRoot, { printSubHeader, printInfo, printSucce
 
     // Step 12b: Re-import with explicit --branch to verify branch parameter is accepted
     printInfo('Re-importing with explicit --branch main...');
-    output = runCli('import', ['--message', 'test: re-import with branch', '--branch', 'main']);
+    output = runCli('import', ['--message', `test: re-import with branch [lifecycle ${runId}]`, '--branch', 'main']);
     const importWithBranchPassed = (
       (output.includes('Job started') || output.includes('job started') || output.includes('scheduled as background job')) &&
       (output.includes('Import completed successfully') || output.includes('completed'))
@@ -278,7 +291,7 @@ function runFullLifecycleTests(repoRoot, { printSubHeader, printInfo, printSucce
       execSync('git commit -m "test: minor interface change"', { cwd: testDir });
       let pushErrMsg = null;
       try {
-        gitExec('git push origin main', { cwd: testDir });
+        pushLifecycleCommit(state);
       } catch (e) {
         pushErrMsg = `git push failed: ${e.message.split('\n')[0]}`;
         printError(`  ${pushErrMsg}`);
@@ -336,6 +349,19 @@ function runFullLifecycleTests(repoRoot, { printSubHeader, printInfo, printSucce
   } catch (error) {
     printError(`Lifecycle test error: ${error.message}`);
     results.push({ name: 'ERROR', passed: false, output: error.message });
+  } finally {
+    if (state.start) {
+      try {
+        cleanupLifecycleBranch(state);
+        printSuccess(`Restored lifecycle main to starting SHA ${state.start}`);
+        addResult('lifecycle restores starting fixture SHA', true);
+      } catch (error) {
+        printError(`Lifecycle cleanup failed: ${error.message.split('\n')[0]}`);
+        addResult('lifecycle restores starting fixture SHA', false, error.message);
+      }
+    }
+    try { fs.rmSync(testDir, { recursive: true, force: true }); }
+    catch (error) { addResult('lifecycle removes disposable clone', false, error.message); }
   }
 
   const duration = ((Date.now() - startTime) / 1000).toFixed(1);
@@ -362,4 +388,6 @@ function runLifecycleTests(repoRoot, printFunctions) {
   return runFullLifecycleTests(repoRoot, printFunctions);
 }
 
-module.exports = { runLifecycleTests, runFullLifecycleTests };
+module.exports = { runLifecycleTests, runFullLifecycleTests,
+  _pushLifecycleCommit: pushLifecycleCommit, _cleanupLifecycleBranch: cleanupLifecycleBranch,
+  _captureLifecycleImport: captureLifecycleImport };

@@ -44,43 +44,62 @@ abapPipeline(
     abapResource    : 'abapgit-agent-ci-fixtures',
     agentRepoUrl    : agentUrl,
     afterTests      : {
-        configFileProvider([configFile(fileId: cfgFileId, variable: 'CONFIG_FILE')]) {
-            def testCfg = readJSON file: CONFIG_FILE
+        // Owned reports only; earlier changed-ABAP and static reports stay separate.
+        sh 'rm -rf reports/ci-tests'
+        def testFailure = null
+        try {
+            configFileProvider([configFile(fileId: cfgFileId, variable: 'CONFIG_FILE')]) {
+                def testCfg = readJSON file: CONFIG_FILE
 
-            writeFile file: '.test-config.json', text: groovy.json.JsonOutput.toJson([
-                testRepos: testCfg.testRepos ?: [:],
-                testSo10: testCfg.testSo10 ?: [:]
-            ])
+                writeFile file: '.test-config.json', text: groovy.json.JsonOutput.toJson([
+                    testRepos: testCfg.testRepos ?: [:],
+                    testSo10: testCfg.testSo10 ?: [:]
+                ])
 
-            withCredentials([usernamePassword(
-                credentialsId: cfgTestGitCredentials,
-                usernameVariable: 'TEST_GIT_USR',
-                passwordVariable: 'TEST_GIT_PSW'
-            )]) {
-                sh """
-                    printf 'machine %s login %s password %s\\n' '${cfgGitHost}' "\$TEST_GIT_USR" "\$TEST_GIT_PSW" > "\$HOME/.netrc"
-                    chmod 600 "\$HOME/.netrc"
+                withCredentials([usernamePassword(
+                    credentialsId: cfgTestGitCredentials,
+                    usernameVariable: 'TEST_GIT_USR',
+                    passwordVariable: 'TEST_GIT_PSW'
+                )]) {
+                    sh """
+                        printf 'machine %s login %s password %s\\n' '${cfgGitHost}' "\$TEST_GIT_USR" "\$TEST_GIT_PSW" > "\$HOME/.netrc"
+                        chmod 600 "\$HOME/.netrc"
 
-                    npm install
+                        npm install
 
-                    ABAP_REF_DIR="\$HOME/abap-reference"
-                    mkdir -p "\$ABAP_REF_DIR"
+                        ABAP_REF_DIR="\$HOME/abap-reference"
+                        mkdir -p "\$ABAP_REF_DIR"
 
-                    node -e "
-                      var fs = require('fs');
-                      var cfg = JSON.parse(fs.readFileSync('.abapGitAgent', 'utf8'));
-                      cfg.referenceFolder = process.env.HOME + '/abap-reference';
-                      var testCfg = JSON.parse(fs.readFileSync('.test-config.json', 'utf8'));
-                      cfg.testRepos = testCfg.testRepos;
-                      cfg.testSo10 = testCfg.testSo10;
-                      fs.writeFileSync('.abapGitAgent', JSON.stringify(cfg, null, 2));
-                    "
-                    rm -f .test-config.json
+                        node -e "
+                          var fs = require('fs');
+                          var cfg = JSON.parse(fs.readFileSync('.abapGitAgent', 'utf8'));
+                          cfg.referenceFolder = process.env.HOME + '/abap-reference';
+                          var testCfg = JSON.parse(fs.readFileSync('.test-config.json', 'utf8'));
+                          cfg.testRepos = testCfg.testRepos;
+                          cfg.testSo10 = testCfg.testSo10;
+                          fs.writeFileSync('.abapGitAgent', JSON.stringify(cfg, null, 2));
+                        "
+                        rm -f .test-config.json
 
-                    abapgit-agent ref --clone SAP-samples/abap-cheat-sheets || true
+                        abapgit-agent ref --clone SAP-samples/abap-cheat-sheets || true
 
-                    npm run test:all
-                """
+                        npm run test:all
+                    """
+                }
+            }
+        } catch (failure) {
+            testFailure = failure
+            throw failure
+        } finally {
+            try {
+                try {
+                    archiveArtifacts artifacts: 'reports/ci-tests/summary.json,reports/ci-tests/*.xml', allowEmptyArchive: true
+                } finally {
+                    junit testResults: 'reports/ci-tests/*.xml', allowEmptyResults: false
+                }
+            } catch (publicationFailure) {
+                if (testFailure == null) throw publicationFailure
+                echo 'Additional Tests report publication failed; original test failure retained'
             }
         }
     }
