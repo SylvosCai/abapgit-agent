@@ -12,7 +12,9 @@ let dir, source, target, work, client;
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sync-test-')); source = path.join(dir, 'source.git'); target = path.join(dir, 'target.git'); work = path.join(dir, 'work');
   git(dir, 'init', '--bare', source); git(dir, 'init', '--bare', target); git(dir, 'clone', source, work);
-  git(work, 'config', 'user.name', 'Sync Test'); git(work, 'config', 'user.email', 'sync@example.invalid');
+  for (const repository of [source, work]) {
+    git(repository, 'config', 'user.name', 'Sync Test'); git(repository, 'config', 'user.email', 'sync@example.invalid');
+  }
   fs.writeFileSync(path.join(work, 'README.md'), 'public fixture\n'); git(work, 'add', '.'); git(work, 'commit', '-m', 'initial'); git(work, 'push', 'origin', 'main');
   client = gitClient({ ...publicEnvironment(), GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' });
 });
