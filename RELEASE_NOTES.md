@@ -2,6 +2,18 @@
 title: Release Notes
 ---
 
+## v1.26.1
+
+### Bug Fixes
+
+- Preserve explicit empty values in recorded customizing requests.
+- Retain string formatting, booleans, and nested or empty arrays.
+
+---
+
+---
+
+
 ## v1.26.0
 
 ### New Features
