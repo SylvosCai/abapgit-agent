@@ -105,11 +105,11 @@ CLASS zcl_abgagt_command_customize IMPLEMENTATION.
         IF is_param IS SUPPLIED.
           ls_params = CORRESPONDING #( is_param ).
         ENDIF.
-        ls_params = parse_params( /ui2/cl_json=>serialize( data = ls_params pretty_name = /ui2/cl_json=>pretty_mode-low_case compress = abap_true ) ).
+        validate_params( CHANGING cs_params = ls_params ).
         DATA(lv_operation) = COND string( WHEN ls_params-action = 'record_set' THEN 'set' ELSE 'delete' ).
         lv_dispatched = abap_true.
         DATA(ls_result) = mo_service->record( iv_command = 'customize' iv_operation = lv_operation
-          iv_request_json = /ui2/cl_json=>serialize( data = ls_params pretty_name = /ui2/cl_json=>pretty_mode-low_case )
+          iv_request_json = /ui2/cl_json=>serialize( data = ls_params pretty_name = /ui2/cl_json=>pretty_mode-low_case compress = abap_false )
           is_annotations = VALUE #( description = ls_params-description ) ).
         rv_result = zcl_abgagt_command_operation=>serialize_result( is_result = ls_result iv_with_preview = abap_false ).
       CATCH zcx_abapgit_exception INTO DATA(lx_request).

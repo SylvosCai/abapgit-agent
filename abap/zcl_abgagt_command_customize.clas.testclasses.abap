@@ -10,6 +10,8 @@ CLASS ltcl_customize DEFINITION FINAL FOR TESTING DURATION SHORT RISK LEVEL HARM
     METHODS reject_bad_shapes FOR TESTING.
     METHODS typed_false_dispatch FOR TESTING RAISING cx_static_check.
     METHODS typed_delete_dispatch FOR TESTING RAISING cx_static_check.
+    METHODS typed_empty_set FOR TESTING RAISING cx_static_check.
+    METHODS typed_empty_delete FOR TESTING RAISING cx_static_check.
     METHODS invalid_receipt_uncertain FOR TESTING RAISING cx_static_check.
 ENDCLASS.
 
@@ -65,6 +67,7 @@ CLASS ltcl_customize IMPLEMENTATION.
       ( `{"action":"record_set","table_name":"ZCFG","field_values":[{"field":"KEY","value":1}]}` )
       ( `{"action":"record_set","table_name":"ZCFG","field_values":[{"field":"KEY","value":"A","value":"B"}]}` )
       ( `{"action":"record_set","table_name":"ZCFG","field_values":[{"field":"KEY"}]}` )
+      ( `{"action":"record_set","table_name":"ZCFG","field_values":[{"field":"","value":"A"}]}` )
       ( `{"action":"record_set","table_name":"ZCFG","field_values":[{"field":"KEY","value":"A"},{"field":"key","value":"B"}]}` )
       ( `{"action":"record_set","table_name":"ZCFG","field_values":[{"field":"KEY","value":"A"}],"notes":"Removed parameter"}` )
       ( `{"action":"record_set","table_name":"ZCFG","field_values":[{"field":"KEY","value":"A"}],"notes":""}` )
@@ -113,6 +116,63 @@ CLASS ltcl_customize IMPLEMENTATION.
     DATA(lo_command) = NEW zcl_abgagt_command_customize( lo_service ).
     cl_abap_unit_assert=>assert_char_cp( act = lo_command->zif_abgagt_command~execute( ls_params ) exp = '*"operation":"delete"*' ).
   ENDMETHOD.
+  METHOD typed_empty_set.
+    DATA(lo_service) = CAST zif_abgagt_recovery_service( cl_abap_testdouble=>create( 'ZIF_ABGAGT_RECOVERY_SERVICE' ) ).
+    DATA(ls_result) = VALUE zif_abgagt_recovery_service=>ty_result( success = abap_true command = 'customize' operation = 'set'
+      status = 'APPLIED' item_count = 1 ).
+    cl_abap_testdouble=>configure_call( lo_service )->returning( ls_result ).
+    DATA(ls_params) = VALUE zcl_abgagt_command_customize=>ty_customize_params( action = 'record_set' table_name = 'zcfg'
+      field_values = VALUE #( ( field = 'KEY' value = '001' ) ( field = 'EMPTY' value = '' )
+        ( field = 'SPECIAL' value = `A"B\C` ) ( field = 'TRAIL' value = |X  | ) ( field = 'SPACES' value = |   | ) )
+      no_transport = abap_true description = `Reason "quoted"` ).
+    DATA(lv_request) =
+      `{"action":"record_set","table_name":"ZCFG","field_values":[{"field":"KEY","value":"001"},` &&
+      `{"field":"EMPTY","value":""},{"field":"SPECIAL","value":"A\"B\\C"},` &&
+      `{"field":"TRAIL","value":"X  "},{"field":"SPACES","value":"   "}],"keys":[],"transport":"","no_transport":true,` &&
+      `"description":"Reason \"quoted\""}`.
+    lo_service->record( iv_command = 'customize' iv_operation = 'set' iv_request_json = lv_request
+      is_annotations = VALUE #( description = `Reason "quoted"` ) ).
+    DATA(lo_command) = NEW zcl_abgagt_command_customize( lo_service ).
+    DATA(lv_json) = lo_command->zif_abgagt_command~execute( ls_params ).
+    cl_abap_unit_assert=>assert_char_cp( act = lv_json exp = '*"status":"APPLIED"*' ).
+    cl_abap_testdouble=>verify_expectations( lo_service ).
+    DATA(ls_parsed) = zcl_abgagt_command_customize=>parse_params( lv_request ).
+    cl_abap_unit_assert=>assert_equals( act = ls_parsed-field_values[ 1 ]-value exp = '001' ).
+    cl_abap_unit_assert=>assert_initial( ls_parsed-field_values[ 2 ]-value ).
+    cl_abap_unit_assert=>assert_equals( act = ls_parsed-field_values[ 3 ]-value exp = `A"B\C` ).
+    cl_abap_unit_assert=>assert_equals( act = strlen( ls_parsed-field_values[ 4 ]-value ) exp = 3 ).
+    cl_abap_unit_assert=>assert_equals( act = ls_parsed-field_values[ 4 ]-value exp = |X  | ).
+    cl_abap_unit_assert=>assert_equals( act = strlen( ls_parsed-field_values[ 5 ]-value ) exp = 3 ).
+    cl_abap_unit_assert=>assert_equals( act = ls_parsed-field_values[ 5 ]-value exp = |   | ).
+    cl_abap_unit_assert=>assert_equals( act = ls_parsed-description exp = `Reason "quoted"` ).
+    TRY.
+        zcl_abgagt_command_customize=>parse_params(
+          `{"action":"record_set","table_name":"ZCFG","field_values":[{"field":"KEY"}]}` ).
+        cl_abap_unit_assert=>fail( 'Missing value member must still reject' ).
+      CATCH zcx_abapgit_exception INTO DATA(lx_error).
+        cl_abap_unit_assert=>assert_char_cp( act = lx_error->get_text( ) exp = 'INVALID_REQUEST:*' ).
+    ENDTRY.
+  ENDMETHOD.
+  METHOD typed_empty_delete.
+    DATA(lo_service) = CAST zif_abgagt_recovery_service( cl_abap_testdouble=>create( 'ZIF_ABGAGT_RECOVERY_SERVICE' ) ).
+    DATA(ls_params) = VALUE zcl_abgagt_command_customize=>ty_customize_params( action = 'record_delete' table_name = 'ZCFG'
+      keys = VALUE #( ( VALUE #( ( field = 'KEY' value = '' ) ( field = 'OTHER' value = '001' ) ) )
+        ( VALUE #( ( field = 'KEY' value = |   | ) ( field = 'OTHER' value = |X  | ) ) ) ) no_transport = abap_false ).
+    DATA(lv_request) =
+      `{"action":"record_delete","table_name":"ZCFG","field_values":[],"keys":[` &&
+      `[{"field":"KEY","value":""},{"field":"OTHER","value":"001"}],` &&
+      `[{"field":"KEY","value":"   "},{"field":"OTHER","value":"X  "}]],` &&
+      `"transport":"","no_transport":false,"description":""}`.
+    cl_abap_testdouble=>configure_call( lo_service )->returning( VALUE zif_abgagt_recovery_service=>ty_result(
+      success = abap_true command = 'customize' operation = 'delete' status = 'APPLIED' item_count = 2 ) ).
+    lo_service->record( iv_command = 'customize' iv_operation = 'delete' iv_request_json = lv_request
+      is_annotations = VALUE zif_abgagt_recovery_service=>ty_annotations( ) ).
+    DATA(lo_command) = NEW zcl_abgagt_command_customize( lo_service ).
+    cl_abap_unit_assert=>assert_char_cp( act = lo_command->zif_abgagt_command~execute( ls_params ) exp = '*"status":"APPLIED"*' ).
+    cl_abap_testdouble=>verify_expectations( lo_service ).
+    DATA(ls_parsed) = zcl_abgagt_command_customize=>parse_params( lv_request ).
+    cl_abap_unit_assert=>assert_equals( act = ls_parsed exp = ls_params ).
+  ENDMETHOD.
   METHOD invalid_receipt_uncertain.
     DATA(lo_service) = CAST zif_abgagt_recovery_service( cl_abap_testdouble=>create( 'ZIF_ABGAGT_RECOVERY_SERVICE' ) ).
     DATA(ls_params) = VALUE zcl_abgagt_command_customize=>ty_customize_params( action = 'record_set' table_name = 'ZCFG'
@@ -152,6 +212,7 @@ CLASS ltcl_customize_domain DEFINITION FINAL FOR TESTING DURATION SHORT RISK LEV
     METHODS missing_key_no_write FOR TESTING.
     METHODS duplicate_key_no_write FOR TESTING.
     METHODS set_replace_and_restore FOR TESTING RAISING zcx_abapgit_exception.
+    METHODS prepare_empty_value FOR TESTING RAISING cx_static_check.
     METHODS cross_client_closed FOR TESTING.
     METHODS system_closed FOR TESTING.
     METHODS repository_only_closed FOR TESTING RAISING zcx_abapgit_exception.
@@ -220,8 +281,10 @@ CLASS ltcl_customize_domain IMPLEMENTATION.
     SELECT COUNT( * ) FROM t005 WHERE land1 = 'Z01' OR land1 = 'Z02' INTO @rv_count.
   ENDMETHOD.
   METHOD delete_proposal.
+    DATA(ls_params) = VALUE zcl_abgagt_command_customize=>ty_customize_params( action = 'record_delete' table_name = 'T005'
+      keys = VALUE #( ( VALUE #( ( field = 'LAND1' value = 'Z01' ) ) ) ( VALUE #( ( field = 'LAND1' value = 'Z02' ) ) ) ) no_transport = abap_true ).
     rs_proposal = adapter->prepare( iv_operation = 'delete' iv_request_json =
-      `{"action":"record_delete","table_name":"T005","keys":[[{"field":"LAND1","value":"Z01"}],[{"field":"LAND1","value":"Z02"}]],"no_transport":true}` ).
+      /ui2/cl_json=>serialize( data = ls_params pretty_name = /ui2/cl_json=>pretty_mode-low_case compress = abap_false ) ).
   ENDMETHOD.
   METHOD prepare_no_write.
     DATA(ls_proposal) = delete_proposal( ).
@@ -293,6 +356,26 @@ CLASS ltcl_customize_domain IMPLEMENTATION.
         cl_abap_unit_assert=>assert_char_cp( act = lx_error->get_text( ) exp = 'INVALID_REQUEST:*' ).
     ENDTRY.
     cl_abap_unit_assert=>assert_equals( act = row_count( ) exp = 2 ).
+  ENDMETHOD.
+  METHOD prepare_empty_value.
+    DATA(ls_params) = VALUE zcl_abgagt_command_customize=>ty_customize_params( action = 'record_set' table_name = 'T005'
+      field_values = VALUE #( ( field = 'LAND1' value = 'Z01' ) ( field = 'INTCA' value = '' ) ) no_transport = abap_true ).
+    DATA(lv_request) = /ui2/cl_json=>serialize( data = ls_params pretty_name = /ui2/cl_json=>pretty_mode-low_case compress = abap_false ).
+    cl_abap_unit_assert=>assert_equals( act = lv_request exp =
+      `{"action":"record_set","table_name":"T005","field_values":[{"field":"LAND1","value":"Z01"},{"field":"INTCA","value":""}],"keys":[],"transport":"","no_transport":true,"description":""}` ).
+    DATA(lo_service) = CAST zif_abgagt_recovery_service( cl_abap_testdouble=>create( 'ZIF_ABGAGT_RECOVERY_SERVICE' ) ).
+    cl_abap_testdouble=>configure_call( lo_service )->returning( VALUE zif_abgagt_recovery_service=>ty_result(
+      success = abap_true command = 'customize' operation = 'set' status = 'APPLIED' item_count = 1 ) ).
+    lo_service->record( iv_command = 'customize' iv_operation = 'set' iv_request_json = lv_request
+      is_annotations = VALUE zif_abgagt_recovery_service=>ty_annotations( ) ).
+    DATA(lo_command) = NEW zcl_abgagt_command_customize( lo_service ).
+    cl_abap_unit_assert=>assert_char_cp( act = lo_command->zif_abgagt_command~execute( ls_params ) exp = '*"status":"APPLIED"*' ).
+    cl_abap_testdouble=>verify_expectations( lo_service ).
+    DATA(ls_proposal) = adapter->prepare( iv_operation = 'set' iv_request_json = lv_request ).
+    cl_abap_unit_assert=>assert_equals( act = ls_proposal-target_name exp = 'T005' ).
+    cl_abap_unit_assert=>assert_equals( act = ls_proposal-item_count exp = 1 ).
+    cl_abap_unit_assert=>assert_equals( act = row_count( ) exp = 2 ).
+    cl_abap_unit_assert=>assert_true( xsdbool( ls_proposal-payload_json CS '"field":"INTCA","value":" ' ) ).
   ENDMETHOD.
   METHOD set_replace_and_restore.
     DATA(ls_proposal) = adapter->prepare( iv_operation = 'set' iv_request_json =
