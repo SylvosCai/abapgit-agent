@@ -33,6 +33,7 @@
 const net  = require('net');
 const path = require('path');
 const { AdtHttp }      = require('../utils/adt-http');
+const { createHttpsAgent } = require('../utils/https-agent');
 const { DebugSession } = require('../utils/debug-session');
 const debugStateModule = require('../utils/debug-state');
 const { printHttpError } = require('../utils/format-error');
@@ -659,7 +660,7 @@ async function cmdAttach(args, config, adt) {
     const agent = adt._axios.defaults.httpsAgent || adt._axios.defaults.httpAgent;
     if (agent) agent.destroy();
     if (adt._axios.defaults.httpsAgent) {
-      adt._axios.defaults.httpsAgent = new (require('https').Agent)({ rejectUnauthorized: config.verifiedTls === true, keepAlive: true });
+      adt._axios.defaults.httpsAgent = createHttpsAgent(config);
     } else if (adt._axios.defaults.httpAgent) {
       adt._axios.defaults.httpAgent = new (require('http').Agent)({ keepAlive: true });
     }

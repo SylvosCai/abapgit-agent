@@ -84,6 +84,8 @@ Edit the file created by `init`. Credentials remain in this repository's ignored
 
 See `.abapGitAgent.example` in the repository root.
 
+HTTPS certificates are verified by default; `verifiedTls` does not need to be set. For a private or enterprise CA, set `"caFile": "/path/to/ca-bundle.pem"`, or use Node's `NODE_EXTRA_CA_CERTS` environment variable. Set `"verifiedTls": false` only if verification must be skipped; it disables verification and prints a warning.
+
 ### Central Reference Format
 
 Reusable endpoints and provider credentials live in the private personal catalog. The repository keeps aliases and project settings:

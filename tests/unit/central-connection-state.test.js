@@ -62,9 +62,11 @@ describe('central endpoint state and real local TLS fixture', () => {
     central._axios.defaults.proxy = false;
     await expect(central.get('/probe', { timeout: 2000 })).rejects.toThrow();
     expect(received).toBe(0);
+    const stderr = jest.spyOn(process.stderr, 'write').mockImplementation(() => true);
     const legacy = new Client({ ...config, verifiedTls: false });
     legacy._axios.defaults.proxy = false;
     await expect(legacy.get('/probe', { timeout: 2000 })).resolves.toBeDefined();
     expect(received).toBe(1);
+    expect(stderr).toHaveBeenCalledWith(expect.stringMatching(/TLS certificate verification is disabled/));
   });
 });

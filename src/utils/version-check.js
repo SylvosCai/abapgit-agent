@@ -6,6 +6,7 @@ const fs = require('fs');
 const os = require('os');
 const https = require('https');
 const http = require('http');
+const { createHttpsAgent, warnPlainHttp } = require('./https-agent');
 
 /**
  * Get cache directory for abapgit-agent
@@ -48,6 +49,7 @@ function getCliVersion() {
  */
 async function checkCompatibility(config) {
   const cliVersion = getCliVersion();
+  warnPlainHttp(config);
 
   try {
     const host = config.host.includes(':') && !config.host.startsWith('[') ? `[${config.host}]` : config.host;
@@ -62,7 +64,7 @@ async function checkCompatibility(config) {
           'sap-language': config.language || 'EN',
           'Content-Type': 'application/json'
         },
-        agent: config.protocol === 'http' ? undefined : new https.Agent({ rejectUnauthorized: config.verifiedTls === true })
+        agent: config.protocol === 'http' ? undefined : createHttpsAgent(config)
       };
 
       const req = (config.protocol === 'http' ? http : https).request(url, options, (res) => {

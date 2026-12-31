@@ -14,6 +14,8 @@ def cfgAbapClient = '100'
 def cfgAbapLanguage = 'EN'
 def cfgTestGitCredentials = ''
 def cfgGitHost = ''
+def cfgVerifiedTls = true
+def cfgCaCredentialsId = ''
 def cfgFileId = 'd136001f-8e70-44a5-b0a3-b9c9711ad4c4'
 
 node {
@@ -27,6 +29,8 @@ node {
         cfgAbapLanguage = cfg.abapLanguage ?: 'EN'
         cfgTestGitCredentials = cfg.testGitCredentials ?: ''
         cfgGitHost = cfg.gitHost ?: ''
+        cfgVerifiedTls = cfg.containsKey('verifiedTls') ? cfg.verifiedTls : true
+        cfgCaCredentialsId = cfg.caCredentialsId ?: ''
     }
 }
 
@@ -37,6 +41,8 @@ abapPipeline(
     abapPort        : cfgAbapPort,
     abapClient      : cfgAbapClient,
     abapLanguage    : cfgAbapLanguage,
+    verifiedTls     : cfgVerifiedTls,
+    caCredentialsId : cfgCaCredentialsId,
     abaplintConfig  : '.abaplint.json',
     lintScope       : 'changed',
     timeout         : 30,

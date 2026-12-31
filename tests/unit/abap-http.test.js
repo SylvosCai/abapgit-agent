@@ -162,9 +162,13 @@ describe('AbapHttp HTTP protocol support', () => {
   });
 
   test('uses http:// base URL when protocol is "http"', () => {
-    const config = { ...makeConfig(), sapport: 8000, protocol: 'http' };
-    const client = new AbapHttp(config);
-    expect(client._axios.defaults.baseURL).toBe('http://test.sap.com:8000');
+    const stderr = jest.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    try {
+      const config = { ...makeConfig(), sapport: 8000, protocol: 'http' };
+      const client = new AbapHttp(config);
+      expect(client._axios.defaults.baseURL).toBe('http://test.sap.com:8000');
+      expect(stderr).toHaveBeenCalledWith(expect.stringMatching(/Using unencrypted HTTP for test\.sap\.com:8000/));
+    } finally { stderr.mockRestore(); }
   });
 });
 

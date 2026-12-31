@@ -13,6 +13,7 @@ const close = server => { server.closeAllConnections(); return new Promise(resol
 
 describe('central command paths preserve connection safety', () => {
   test.each([true, false])('debug attach retains verifiedTls=%s on its replacement agent', async verifiedTls => {
+    const stderr = jest.spyOn(process.stderr, 'write').mockImplementation(() => true);
     const agents = [];
     class FixtureAdt {
       constructor() {
@@ -28,8 +29,10 @@ describe('central command paths preserve connection safety', () => {
       }
     }
     try {
-      await expect(debug.execute(['attach', '--json'], { loadConfig: () => ({ verifiedTls }), AdtHttpClass: FixtureAdt })).rejects.toThrow('fixture stop');
-    } finally { agents.forEach(agent => agent.destroy()); }
+      await expect(debug.execute(['attach', '--json'], { loadConfig: () => ({ host: 'localhost', sapport: 443, protocol: 'https', verifiedTls }), AdtHttpClass: FixtureAdt })).rejects.toThrow('fixture stop');
+      if (verifiedTls) expect(stderr).not.toHaveBeenCalledWith(expect.stringMatching(/TLS certificate verification is disabled/));
+      else expect(stderr).toHaveBeenCalledWith(expect.stringMatching(/TLS certificate verification is disabled/));
+    } finally { agents.forEach(agent => agent.destroy()); stderr.mockRestore(); }
   });
   test('debug attach rejects untrusted TLS before transmitting credentials', async () => {
     let requests = 0;
@@ -56,11 +59,13 @@ describe('central command paths preserve connection safety', () => {
     let headers;
     const server = http.createServer((req, res) => { headers = req.headers; res.end(JSON.stringify({ version: version.getCliVersion() })); });
     await listen(server);
+    const stderr = jest.spyOn(process.stderr, 'write').mockImplementation(() => true);
     try {
       const result = await version.checkCompatibility({ host, sapport: server.address().port, protocol: 'http', client: '100', user: 'dummy', password: 'dummy' });
       expect(result.compatible).toBe(true);
       expect(headers['sap-client']).toBe('100');
-    } finally { await close(server); }
+      expect(stderr).toHaveBeenCalledWith(expect.stringMatching(/Using unencrypted HTTP/));
+    } finally { await close(server); stderr.mockRestore(); }
   });
   test.each(['::1', '[::1]'])('HTTP and ADT retain valid legacy IPv6 base URLs for %s', host => {
     const { AbapHttp } = require('../../src/utils/abap-http');

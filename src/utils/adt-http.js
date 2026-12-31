@@ -9,10 +9,10 @@
  * work process to the originating HTTP session.
  */
 const axios = require('axios');
-const https = require('https');
 const fs = require('fs');
 const { extractBodyDetail } = require('./format-error');
 const { stateFile, readState, writeState } = require('./connection-state');
+const { createHttpsAgent, warnPlainHttp } = require('./https-agent');
 
 class AdtHttp {
   constructor(config) {
@@ -22,12 +22,13 @@ class AdtHttp {
     this.stateful = '';  // Set to 'stateful' to pin all requests to one WP
 
     const isHttp = config.protocol === 'http';
+    warnPlainHttp(config);
     const baseURL = `${config.protocol || 'https'}://${config.host.includes(':') && !config.host.startsWith('[') ? `[${config.host}]` : config.host}:${config.sapport}`;
     this._axios = axios.create({
       baseURL,
       ...(isHttp
         ? { httpAgent: new (require('http').Agent)({ keepAlive: true }) }
-        : { httpsAgent: new https.Agent({ rejectUnauthorized: config.verifiedTls === true, keepAlive: true }) }),
+        : { httpsAgent: createHttpsAgent(config) }),
       maxRedirects: 0,
       validateStatus: () => true,
     });
