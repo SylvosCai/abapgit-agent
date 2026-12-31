@@ -2,6 +2,24 @@
 title: Release Notes
 ---
 
+## v1.26.2
+
+### Improvements
+
+- Verify SAP HTTPS certificates by default.
+- Add `caFile` support for private CA bundles.
+- Allow explicit `verifiedTls: false` with a warning.
+- Warn when SAP connections use unencrypted HTTP.
+
+### Documentation
+
+ - Document certificate verification and private CA setup.
+
+   ---
+
+---
+
+
 ## v1.26.1
 
 ### Bug Fixes
